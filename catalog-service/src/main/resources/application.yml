@@ -1,0 +1,11 @@
+server:
+  port: 8082
+
+spring:
+  application:
+    name: catalog-service
+  config:
+    # Everything else (datasource, JPA, Flyway, the search-engine feature flag) comes
+    # from config-server's config-repo/catalog-service.yml — this file only holds what
+    # the service needs to know before it can even reach the config server.
+    import: optional:configserver:http://localhost:8888

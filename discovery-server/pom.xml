@@ -19,6 +19,16 @@
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-netflix-eureka-server</artifactId>
         </dependency>
+        <!-- Without this, spring.config.import: optional:configserver:... silently
+             does nothing — there's no resolver registered for the configserver: URI
+             scheme. Phase 0 shipped without it and didn't notice, since nothing here
+             actually depended on config fetched from the server; Phase 1 caught it
+             the moment catalog-service needed a real value (its datasource URL) from
+             config-server. See docs/adr/0008-config-client-dependency-gap.md. -->
+        <dependency>
+            <groupId>org.springframework.cloud</groupId>
+            <artifactId>spring-cloud-starter-config</artifactId>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>

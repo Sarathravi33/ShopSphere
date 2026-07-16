@@ -4,6 +4,13 @@ One ready-to-paste prompt per phase of [implementation_plan.md](implementation_p
 
 Every prompt ends the same way on purpose: **no work is done until an ADR exists for the design call, and no phase is done until the seeded failure mode has actually been reproduced**, not just described. Don't let an implementation skip that.
 
+**Standing rule from Phase 1 (docs/adr/0008):** every service module that declares
+`spring.config.import: optional:configserver:...` MUST include
+`org.springframework.cloud:spring-cloud-starter-config` in its `pom.xml`. Without it,
+that import silently does nothing — Phase 0 shipped three services missing this
+dependency and it went unnoticed until Phase 1 needed a real config-server-supplied
+value. Add it to every new service's `pom.xml` from the start, not as an afterthought.
+
 ---
 
 ## Phase 0 — Foundation
@@ -50,6 +57,13 @@ brings Kafka + Redis up cleanly before declaring Phase 0 fully done.
 ```
 
 ## Phase 1 — Catalog Service
+
+**Status: complete.** Built, 9/9 tests passing, verified live end-to-end (registered
+with Eureka, real HTTP calls against real Postgres). The prompt below is kept as the
+historical record of what was asked for — see `implementation_plan.md`'s Phase 1
+section and `docs/adr/0005` through `0008` for what actually shipped, including a real
+gap found and fixed (the missing `spring-cloud-starter-config` dependency, now a
+standing rule at the top of this file).
 
 ```
 Read implementation_plan.md §3 Phase 1 and §5 for context — ShopSphere learning project,

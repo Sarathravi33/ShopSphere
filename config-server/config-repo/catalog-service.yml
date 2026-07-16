@@ -1,0 +1,34 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_CATALOG:catalog_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    # No default on purpose — must come from the real environment, never committed.
+    password: ${POSTGRES_ADMIN_PASSWORD}
+  jpa:
+    # Schema is owned by Flyway migrations (src/main/resources/db/migration), not
+    # Hibernate ddl-auto — "validate" only checks entity mappings match what Flyway
+    # already created. See docs/adr/0005-flyway-over-hibernate-ddl-auto.md.
+    hibernate:
+      ddl-auto: validate
+    # Disabled deliberately: Open Session In View keeps the Hibernate session open
+    # through view/JSON rendering, which both hides N+1 problems (lazy loads "just
+    # work" wherever they happen to occur) and risks holding a pooled connection for
+    # the whole request. Every lazy access in this service happens inside an explicit
+    # @Transactional service method, before mapping to a DTO.
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+  flyway:
+    enabled: true
+
+# Feature-flagged search backend — see ProductSearchService and its two
+# @ConditionalOnProperty implementations. "jpa" is the only one that actually works
+# today; "elastic" selects a stub that proves the wiring without a real ES backend.
+catalog:
+  search:
+    engine: jpa
+
+logging:
+  level:
+    org.hibernate.SQL: debug

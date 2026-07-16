@@ -22,6 +22,9 @@
         <java.version>21</java.version>
         <maven.compiler.release>21</maven.compiler.release>
         <spring-cloud.version>2023.0.3</spring-cloud.version>
+        <!-- Not managed by either BOM — pinned once here so every service that adds
+             Swagger/OpenAPI docs uses the same version. -->
+        <springdoc-openapi.version>2.5.0</springdoc-openapi.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     </properties>
 
@@ -34,6 +37,7 @@
         <module>config-server</module>
         <module>discovery-server</module>
         <module>api-gateway</module>
+        <module>catalog-service</module>
     </modules>
 
     <dependencyManagement>

@@ -1,0 +1,416 @@
+{
+  "info": {
+    "_postman_id": "8f2b6e3a-1c4d-4a9e-9f7b-shopsphere0001",
+    "name": "ShopSphere",
+    "description": "ShopSphere Phase 0/1 API scenarios: infra health checks, catalog-service product search/create/lookup (with real assertions, not just requests), keyset pagination chaining, and the N+1-exercise demo-order endpoint. Run folders top-to-bottom with the Collection Runner so chained variables (testSku, productCursor) carry over correctly. Prerequisite: config-server, discovery-server, api-gateway, and catalog-service all running — see README.md.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "configServerUrl", "value": "http://localhost:8888", "type": "string" },
+    { "key": "discoveryServerUrl", "value": "http://localhost:8761", "type": "string" },
+    { "key": "gatewayUrl", "value": "http://localhost:8081", "type": "string" },
+    { "key": "catalogServiceUrl", "value": "http://localhost:8082", "type": "string" },
+    { "key": "testSku", "value": "", "type": "string" },
+    { "key": "createdProductId", "value": "", "type": "string" },
+    { "key": "productCursor", "value": "", "type": "string" },
+    { "key": "demoOrderId", "value": "1", "type": "string", "description": "Seed this row first via the SQL in the 'Demo Orders' folder description / README.md" }
+  ],
+  "item": [
+    {
+      "name": "0. Infra Health",
+      "item": [
+        {
+          "name": "Config Server - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{configServerUrl}}/actuator/health", "host": ["{{configServerUrl}}"], "path": ["actuator", "health"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Config Server - Serves catalog-service Config",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{configServerUrl}}/catalog-service/default", "host": ["{{configServerUrl}}"], "path": ["catalog-service", "default"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Includes catalog-service.yml property source', () => {",
+              "    const names = pm.response.json().propertySources.map(p => p.name);",
+              "    pm.expect(names.some(n => n.includes('catalog-service.yml'))).to.be.true;",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Discovery Server - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{discoveryServerUrl}}/actuator/health", "host": ["{{discoveryServerUrl}}"], "path": ["actuator", "health"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Accept", "value": "application/json" }],
+            "url": { "raw": "{{discoveryServerUrl}}/eureka/apps", "host": ["{{discoveryServerUrl}}"], "path": ["eureka", "apps"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('CATALOG-SERVICE is registered', () => {",
+              "    pm.expect(pm.response.text()).to.include('CATALOG-SERVICE');",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "API Gateway - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{gatewayUrl}}/actuator/health", "host": ["{{gatewayUrl}}"], "path": ["actuator", "health"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "1. Products - Create",
+      "item": [
+        {
+          "name": "Create Product - Success (201)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.collectionVariables.set('testSku', 'SKU-POSTMAN-' + Date.now());"
+              ]}
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                "pm.test('Location header points to the new product', () => {",
+                "    pm.expect(pm.response.headers.get('Location')).to.eql('/api/products/' + pm.collectionVariables.get('testSku'));",
+                "});",
+                "const json = pm.response.json();",
+                "pm.test('Response body reflects what was submitted', () => {",
+                "    pm.expect(json.sku).to.eql(pm.collectionVariables.get('testSku'));",
+                "    pm.expect(json.category).to.eql('postman-test');",
+                "    pm.expect(json.inStock).to.be.true;",
+                "});",
+                "pm.collectionVariables.set('createdProductId', json.id);"
+              ]}
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"{{testSku}}\",\n  \"name\": \"Postman Test Product\",\n  \"description\": \"Created via the ShopSphere Postman collection\",\n  \"category\": \"postman-test\",\n  \"price\": 25.00,\n  \"stockQuantity\": 15\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{catalogServiceUrl}}/api/products", "host": ["{{catalogServiceUrl}}"], "path": ["api", "products"] }
+          }
+        },
+        {
+          "name": "Create Product - Duplicate SKU (409)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"{{testSku}}\",\n  \"name\": \"Postman Test Product Again\",\n  \"category\": \"postman-test\",\n  \"price\": 30.00,\n  \"stockQuantity\": 5\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{catalogServiceUrl}}/api/products", "host": ["{{catalogServiceUrl}}"], "path": ["api", "products"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 409 (duplicate SKU rejected)', () => pm.response.to.have.status(409));"
+            ]}
+          }]
+        },
+        {
+          "name": "Create Product - Validation Error (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sku\": \"\",\n  \"name\": \"\",\n  \"category\": \"\",\n  \"price\": -5,\n  \"stockQuantity\": -5\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{catalogServiceUrl}}/api/products", "host": ["{{catalogServiceUrl}}"], "path": ["api", "products"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 400 (blank/negative fields rejected)', () => pm.response.to.have.status(400));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "2. Products - Search & Pagination",
+      "item": [
+        {
+          "name": "Search - By Category (finds the Postman test product)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{catalogServiceUrl}}/api/products?category=postman-test&size=50",
+              "host": ["{{catalogServiceUrl}}"], "path": ["api", "products"],
+              "query": [{ "key": "category", "value": "postman-test" }, { "key": "size", "value": "50" }]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Includes the product created earlier in this run', () => {",
+              "    const items = pm.response.json().items;",
+              "    pm.expect(items.some(p => p.sku === pm.collectionVariables.get('testSku'))).to.be.true;",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Search - By Price Range",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{catalogServiceUrl}}/api/products?category=postman-test&minPrice=20&maxPrice=30&size=50",
+              "host": ["{{catalogServiceUrl}}"], "path": ["api", "products"],
+              "query": [
+                { "key": "category", "value": "postman-test" },
+                { "key": "minPrice", "value": "20" },
+                { "key": "maxPrice", "value": "30" },
+                { "key": "size", "value": "50" }
+              ]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Every item is within the requested price range', () => {",
+              "    const items = pm.response.json().items;",
+              "    items.forEach(p => {",
+              "        pm.expect(p.price).to.be.at.least(20);",
+              "        pm.expect(p.price).to.be.at.most(30);",
+              "    });",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Search - In Stock Only",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{catalogServiceUrl}}/api/products?category=postman-test&inStock=true&size=50",
+              "host": ["{{catalogServiceUrl}}"], "path": ["api", "products"],
+              "query": [
+                { "key": "category", "value": "postman-test" },
+                { "key": "inStock", "value": "true" },
+                { "key": "size", "value": "50" }
+              ]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Every item is in stock', () => {",
+              "    const items = pm.response.json().items;",
+              "    items.forEach(p => pm.expect(p.inStock).to.be.true);",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Search - Keyset Pagination Page 1 (size=1)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{catalogServiceUrl}}/api/products?category=postman-test&size=1",
+              "host": ["{{catalogServiceUrl}}"], "path": ["api", "products"],
+              "query": [{ "key": "category", "value": "postman-test" }, { "key": "size", "value": "1" }]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Returns at most 1 item', () => pm.expect(json.items.length).to.be.at.most(1));",
+              "if (json.hasMore) { pm.collectionVariables.set('productCursor', json.nextCursor); }"
+            ]}
+          }]
+        },
+        {
+          "name": "Search - Keyset Pagination Page 2 (uses cursor from Page 1)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{catalogServiceUrl}}/api/products?category=postman-test&size=1&cursor={{productCursor}}",
+              "host": ["{{catalogServiceUrl}}"], "path": ["api", "products"],
+              "query": [
+                { "key": "category", "value": "postman-test" },
+                { "key": "size", "value": "1" },
+                { "key": "cursor", "value": "{{productCursor}}" }
+              ]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Page 2 items have a higher id than the cursor', () => {",
+              "    json.items.forEach(p => pm.expect(p.id).to.be.above(Number(pm.collectionVariables.get('productCursor'))));",
+              "});"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "3. Products - Get By SKU",
+      "item": [
+        {
+          "name": "Get By SKU - Found (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{catalogServiceUrl}}/api/products/{{testSku}}", "host": ["{{catalogServiceUrl}}"], "path": ["api", "products", "{{testSku}}"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Returns the product created earlier in this run', () => {",
+              "    pm.expect(pm.response.json().sku).to.eql(pm.collectionVariables.get('testSku'));",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Get By SKU - Not Found (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{catalogServiceUrl}}/api/products/SKU-DOES-NOT-EXIST", "host": ["{{catalogServiceUrl}}"], "path": ["api", "products", "SKU-DOES-NOT-EXIST"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 404', () => pm.response.to.have.status(404));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "4. Demo Orders (N+1 Exercise Harness)",
+      "description": "NOT the real order API — a throwaway harness proving the Phase 1 N+1 fix (see catalog-service's orderdemo package). There is no create endpoint by design. Seed one row before running 'Get Demo Order By Id':\n\n```sql\nINSERT INTO demo_orders (customer_id, created_at) VALUES ('postman-demo-customer', now()) RETURNING id;\n-- use the returned id as demoOrderId, and as order_id below\nINSERT INTO products (sku, name, category, price, stock_quantity, active, created_at)\n  VALUES ('SKU-POSTMAN-DEMO', 'Postman Demo Product', 'postman-test', 9.99, 5, true, now()) RETURNING id;\n-- use the returned id as product_id below\nINSERT INTO demo_order_items (order_id, product_id, quantity, price_at_purchase) VALUES (<order id>, <product id>, 2, 9.99);\n```\n\nThen set the `demoOrderId` collection variable to the order id you inserted.",
+      "item": [
+        {
+          "name": "Get Demo Order By Id (requires seed — see folder description)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{catalogServiceUrl}}/api/demo/orders/{{demoOrderId}}", "host": ["{{catalogServiceUrl}}"], "path": ["api", "demo", "orders", "{{demoOrderId}}"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200 (seeded) or 404 (not seeded yet)', () => {",
+              "    pm.expect([200, 404]).to.include(pm.response.code);",
+              "});",
+              "if (pm.response.code === 200) {",
+              "    pm.test('Response has an items array', () => {",
+              "        pm.expect(pm.response.json().items).to.be.an('array');",
+              "    });",
+              "}"
+            ]}
+          }]
+        },
+        {
+          "name": "Get Demo Order - Not Found (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{catalogServiceUrl}}/api/demo/orders/999999999", "host": ["{{catalogServiceUrl}}"], "path": ["api", "demo", "orders", "999999999"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 404', () => pm.response.to.have.status(404));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "5. Via API Gateway (discovery-locator routing)",
+      "description": "Proves the gateway's discovery-locator auto-routing (see implementation_plan.md — explicit routes with StripPrefix haven't been added yet, this is what exists today).",
+      "item": [
+        {
+          "name": "Gateway -> catalog-service - Search Products",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/catalog-service/api/products?size=5",
+              "host": ["{{gatewayUrl}}"], "path": ["catalog-service", "api", "products"],
+              "query": [{ "key": "size", "value": "5" }]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200 via gateway routing', () => pm.response.to.have.status(200));"
+            ]}
+          }]
+        }
+      ]
+    }
+  ]
+}

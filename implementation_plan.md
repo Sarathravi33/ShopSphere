@@ -105,12 +105,23 @@ Each box is its own deployable Spring Boot app, own Postgres schema, communicati
 **Senior assessment:** does config change require a redeploy? (No — verified.) Does killing one broker keep the cluster serving, and is `min.insync.replicas` justified in an ADR against latency cost? (Pending — blocked on Docker Desktop.)
 
 ### Phase 1 — Catalog Service (`catalog-service`)
+**Status: complete.** Built, tested (9/9 tests passing, including the N+1 query-count
+proof), and verified running live end-to-end alongside config-server/discovery-server —
+search/filter/pagination, get-by-sku, and the demo-order endpoint all exercised over
+real HTTP against real Postgres.
+
 **Concepts:** JPA/Hibernate (*Custom Queries*, *N+1 Problem*, *Fetch Strategies*), Database Design (*Pagination*), Spring Core (*Conditional Beans*, *Profiles & Configuration*).
 **Concrete work:**
 - `ProductRepository` with a `@Query`/JPA Specification for faceted search (category + price range + in-stock).
 - Deliberately reproduce N+1 on `GET /orders/{id}` → `order.items[].product` (log SQL count with Hibernate statistics), then fix with `@EntityGraph`/fetch-join and prove the query count drop in a test.
 - `@ConditionalOnProperty("catalog.search.engine", havingValue="elastic")` toggling between a JPA-backed search bean and a stub search bean — shows conditional bean wiring, not just `@Profile`.
 - Keyset (seek) pagination for the product listing endpoint instead of `OFFSET` past the first few thousand rows; ADR comparing offset vs keyset pagination cost at scale.
+
+**What actually shipped, concretely:** `Product` entity + Flyway-owned schema (`docs/adr/0005`); `ProductRepository` combines a real `@Query` (`findBySkuIgnoreCase`) with a hand-rolled `CriteriaBuilder` keyset query (`ProductRepositoryImpl`) that reuses the same `Specification` filter predicates the JPA search path uses — avoids the COUNT query a `Page<T>` return type would force (`docs/adr/0006`); the N+1 exercise uses a throwaway `demo_orders`/`demo_order_items` harness (not the real Order domain) with both the naive and `@EntityGraph`-fixed load paths, proven via Hibernate `Statistics` in `OrderDemoNPlusOneTest` (7 queries naive, 1 fixed — exact numbers, not just "fewer"; `docs/adr/0007`); `ProductSearchService` has two `@ConditionalOnProperty`-gated implementations (`JpaProductSearchService`, `StubElasticProductSearchService`) verified in isolation with `ApplicationContextRunner`, no database needed for that test.
+
+**Real gap found and fixed along the way:** none of the Phase 0 services actually had `spring-cloud-starter-config` on the classpath, so `spring.config.import: optional:configserver:...` had been silently doing nothing since Phase 0 — invisible until catalog-service needed a real config-server-supplied value (its datasource URL) with no working default. Fixed by adding the dependency to `discovery-server`, `api-gateway`, and `catalog-service` (`docs/adr/0008`). **Every service module from Phase 2 onward must include this dependency from the start.**
+
+**Follow-up hardening (post-Phase-1-completion):** detailed Javadoc added across every public class/method in catalog-service; springdoc-openapi wired in (`OpenApiConfig` + `@Tag`/`@Operation`/`@Schema` annotations on controllers and DTOs) — Swagger UI at `/swagger-ui/index.html`, spec at `/v3/api-docs`; a `POST /api/products` create endpoint was added (blank-SKU pre-check plus a `DataIntegrityViolationException` catch as the actual race-safe guarantee, returning 409 either way) specifically so the API had a way to seed its own data — a GET-only API can't be meaningfully "tested end-to-end," it can only be inspected against whatever happens to already be in the database. A Postman collection + environment (`postman/`) covers every scenario with real `pm.test` assertions (not just saved requests) and was run against the live stack with Newman — 18 requests, 31 assertions, 0 failures.
 
 ### Phase 2 — Cart Service (`cart-service`)
 **Concepts:** Collections (*ConcurrentHashMap*), Data Structures (*Choosing the Right DS*), Concurrency Design (*Concurrent Programming*).
@@ -204,14 +215,16 @@ docker-compose.yml              ✅ currently `services: {}` — Kafka + Redis o
 .env / .env.example / .gitignore ✅
 db/init/01-create-databases.sql ✅ dormant — leftover from the superseded Dockerized-Postgres approach
 docs/
-  adr/                           ✅ (Phase 0 ADRs: Maven, config-server profile, native Postgres, Eureka self-preservation)
+  adr/                           ✅ 0001-0008 so far (Maven, config-server profile,
+                                    native Postgres, Eureka self-preservation, Flyway,
+                                    keyset pagination, N+1 fix, config-client gap)
   system-design.md                    Phase 11
   engineering-practices/debugging-playbook.md   Phase 11
   runbooks/incident-kafka-consumer-lag.md       Phase 11
 config-server/                  ✅ Phase 0
 discovery-server/               ✅ Phase 0
 api-gateway/                    ✅ Phase 0
-catalog-service/                      Phase 1
+catalog-service/                ✅ Phase 1
 cart-service/                         Phase 2
 inventory-service/                    Phase 3
 pricing-service/                      Phase 4

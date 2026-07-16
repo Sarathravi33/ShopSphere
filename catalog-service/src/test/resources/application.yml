@@ -1,0 +1,31 @@
+# Test-only config — deliberately self-contained (no config-server dependency), so
+# `mvn test` works even when config-server isn't running. Points at the same native
+# Postgres catalog_db as the real service; POSTGRES_ADMIN_PASSWORD must be set in the
+# environment (see scripts.md / .env) — no default, same rule as the real config.
+spring:
+  cloud:
+    config:
+      enabled: false
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_CATALOG:catalog_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    password: ${POSTGRES_ADMIN_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        # Only turned on for tests — this is what lets OrderDemoNPlusOneTest read
+        # Hibernate's Statistics to count actual queries issued.
+        generate_statistics: true
+  flyway:
+    enabled: true
+
+catalog:
+  search:
+    engine: jpa
+
+eureka:
+  client:
+    enabled: false

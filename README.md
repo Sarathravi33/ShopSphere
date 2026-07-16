@@ -6,11 +6,13 @@ concurrency / batch concept, rather than a toy demo. The full concept-to-service
 lives in [implementation_plan.md](implementation_plan.md); this file covers the
 platform itself — what it is, how it's wired, and how to run it.
 
-**Status: Phase 0 (Foundation) mostly complete.** `config-server`, `discovery-server`,
-and `api-gateway` exist, build, and have been verified running together end-to-end.
-Kafka (3-broker) and Redis are the one remaining Phase 0 piece, deferred until Docker
-Desktop finishes installing — nothing built so far depends on them. No domain service
-(catalog, cart, order, etc.) exists yet — that starts at Phase 1.
+**Status: Phase 0 (Foundation) mostly complete; Phase 1 (catalog-service) complete.**
+`config-server`, `discovery-server`, `api-gateway`, and `catalog-service` exist, build,
+and have been verified running together end-to-end — including live HTTP calls against
+catalog-service's search/pagination/get-by-sku/demo-order endpoints. Kafka (3-broker)
+and Redis are the one remaining Phase 0 piece, deferred until Docker Desktop finishes
+installing — nothing built so far depends on them. No other domain service (cart,
+order, etc.) exists yet — that starts at Phase 2.
 
 > **This file is updated after every phase is implemented.** If you're reading this to
 > understand "what currently exists and runs," this section and §3/§4 below are the
@@ -37,7 +39,7 @@ Desktop finishes installing — nothing built so far depends on them. No domain 
                      ┌─────────────┼─────────────┬───────────────┐
                      ▼             ▼             ▼               ▼
              catalog-service  cart-service  pricing-service  inventory-service
-                  (Phase 1)     (Phase 2)      (Phase 4)        (Phase 3)
+               ✅ (Phase 1)     (Phase 2)      (Phase 4)        (Phase 3)
                      │             │             │               │
                      └──────┬──────┴──────┬──────┴───────┬───────┘
                             ▼             ▼               ▼
@@ -93,6 +95,14 @@ needs to know which service owns which path.
   microservice data isolation rather than one shared schema.
 - **Credentials never live in committed files.** They're in a git-ignored `.env` — see
   §3 below before you go looking for a username/password anywhere else.
+- **Schema is owned by Flyway migrations, not Hibernate `ddl-auto`**, starting with
+  catalog-service (`ddl-auto: validate` only). See
+  [docs/adr/0005-flyway-over-hibernate-ddl-auto.md](docs/adr/0005-flyway-over-hibernate-ddl-auto.md).
+- **Every service module needs `spring-cloud-starter-config`** if it declares
+  `spring.config.import: optional:configserver:...` — without it, that import is a
+  silent no-op. This was missing from every Phase 0 service and wasn't caught until
+  Phase 1 needed a real config-server-supplied value. See
+  [docs/adr/0008-config-client-dependency-gap.md](docs/adr/0008-config-client-dependency-gap.md).
 
 ---
 
@@ -121,13 +131,24 @@ needs to know which service owns which path.
   healthy nodes during a network partition. If this project ever gets a "prod profile"
   discussion, that's a flag to change. See
   [docs/adr/0004-eureka-single-node-self-preservation.md](docs/adr/0004-eureka-single-node-self-preservation.md).
-- **The gateway's routing is currently 100% discovery-locator auto-routing**
-  (`/​<service-id>/**`) — there are no explicit routes yet. That's intentional for
-  Phase 0 (nothing to route to yet) and is called out in `implementation_plan.md` as
-  something Phase 1 replaces with real routes.
+- **The gateway's routing is still 100% discovery-locator auto-routing**
+  (`/<service-id>/**`, e.g. `/catalog-service/**`) even now that catalog-service exists
+  — explicit routes with `StripPrefix` filters for a clean public path
+  (`/api/catalog/**`) haven't been added yet. Not a Phase 1 concept-checklist item, just
+  known follow-up; don't assume it's done.
 - **Kafka/Redis are not yet part of this repo's runnable stack.** `docker-compose.yml`
   is a placeholder until Docker Desktop is confirmed installed; nothing implemented so
   far depends on them.
+- **Running a service directly (`java -jar ...`) requires the Postgres env vars to
+  already be in that process's environment** — `.env` isn't read automatically outside
+  Docker Compose. Load it into your shell first: bash — `set -a && source .env && set
+  +a`; PowerShell — there's no direct equivalent, set each `$env:VAR` individually or
+  use a small script. This is new as of catalog-service (Phase 0's three services never
+  needed a database).
+- **`demo_orders`/`demo_order_items` in catalog_db and the `/api/demo/orders/**`
+  endpoint are a throwaway harness for the Phase 1 N+1 exercise only** — not the real
+  Order domain, which arrives in Phase 5 (order-service) with its own database. See the
+  package-info in `catalog-service`'s `orderdemo` package.
 
 ---
 
@@ -155,7 +176,14 @@ needs to know which service owns which path.
    ```
 
    This should complete without errors and produce a runnable jar under
-   `<module>/target/` for each of `config-server`, `discovery-server`, `api-gateway`.
+   `<module>/target/` for each of `config-server`, `discovery-server`, `api-gateway`,
+   `catalog-service`.
+
+   To run catalog-service's tests (which hit the real native Postgres `catalog_db`, no
+   mocks/Testcontainers — see `scripts.md`), the Postgres env vars must be in your
+   shell first: `set -a && source .env && set +a && mvn -pl catalog-service test`
+   (bash). Without `POSTGRES_ADMIN_PASSWORD` set, the tests fail fast with a clear
+   placeholder-resolution error rather than silently using some default.
 
 ---
 
@@ -193,10 +221,71 @@ curl -H "Accept: application/json" http://localhost:8761/eureka/apps
 ```
 should list an application named `API-GATEWAY`.
 
+```
+# 4. Catalog service — new terminal, from repo root. Needs the Postgres env vars in
+# its own process environment (see §3) since it's not running under Docker Compose.
+cd catalog-service
+# bash:
+set -a && source ../.env && set +a && java -jar target/catalog-service-0.1.0-SNAPSHOT.jar
+```
+Verify: `curl http://localhost:8082/actuator/health` → `{"status":"UP"}`. On first
+start you should see Flyway run `V1__init_catalog_schema.sql` in the log — that's
+`products`/`demo_orders`/`demo_order_items` being created in `catalog_db`.
+
 To stop everything, `Ctrl+C` each terminal (or `pkill -f <jar-name>`).
 
-There is no domain service to actually route traffic to yet — once `catalog-service`
-(Phase 1) exists, this section will gain a "try the full request path" walkthrough.
+### Try the full request path
+
+```
+curl -X POST http://localhost:8082/api/products -H "Content-Type: application/json" -d '{
+  "sku": "SKU-DEMO-1", "name": "Wireless Mouse", "description": "Ergonomic wireless mouse",
+  "category": "electronics", "price": 19.99, "stockQuantity": 50
+}'
+curl "http://localhost:8082/api/products?category=electronics&inStock=true&size=10"
+curl "http://localhost:8082/api/products/SKU-DEMO-1"
+curl "http://localhost:8082/api/products?size=1"   # nextCursor + hasMore demonstrate keyset pagination
+```
+
+`demo_orders`/`demo_order_items` still have no create endpoint by design (see the
+`orderdemo` package-info) — seed those two tables directly via SQL if you want to hit
+`GET /api/demo/orders/{id}` manually; the Postman collection's "Demo Orders" folder has
+the exact statements.
+
+The N+1 reproduction itself isn't something to poke at manually — it's proven by
+`OrderDemoNPlusOneTest`, which asserts the exact query count (7 naive vs 1 fixed) using
+Hibernate's `Statistics` API. Run it with:
+`set -a && source .env && set +a && mvn -pl catalog-service test`.
+
+### API documentation (Swagger / OpenAPI)
+
+catalog-service serves a generated OpenAPI 3 spec — nothing hand-maintained separately;
+it's built from the `@Tag`/`@Operation`/`@Schema` annotations on the controllers/DTOs,
+so it can't drift out of sync with the actual code the way a hand-written spec can.
+
+- Swagger UI: http://localhost:8082/swagger-ui/index.html
+- Raw spec: http://localhost:8082/v3/api-docs
+
+### Postman collection
+
+[postman/ShopSphere.postman_collection.json](postman/ShopSphere.postman_collection.json)
+(+ [postman/ShopSphere.postman_environment.json](postman/ShopSphere.postman_environment.json))
+covers every scenario the API currently supports — infra health checks, product
+create (success/duplicate-409/validation-400), search with each filter, keyset
+pagination across two pages (chained via a captured `nextCursor`), get-by-sku
+(found/404), the demo-order endpoint (seeded/404), and a request routed through the
+gateway's discovery-locator. Every request has real `pm.test` assertions, not just a
+saved call — import both files into Postman, or run headlessly with
+[Newman](https://github.com/postmanlabs/newman):
+
+```
+npx newman run postman/ShopSphere.postman_collection.json -e postman/ShopSphere.postman_environment.json
+```
+
+Run folders top-to-bottom (or use the Collection Runner) — a few requests chain
+variables from the one before (`testSku`, `productCursor`). All config-server/
+discovery-server/api-gateway/catalog-service services must be running first (§5); the
+whole collection (18 requests, 31 assertions) has been run against this exact stack and
+passes cleanly.
 
 ---
 
@@ -210,8 +299,14 @@ There is no domain service to actually route traffic to yet — once `catalog-se
   are JDK internals rather than app-level features (HashMap internals, collision
   handling)
 - [scripts.md](scripts.md) — native Postgres DDL/DML setup and verification scripts
-- `docs/adr/` — architecture decision records; Phase 0 so far has
+- [postman/](postman/) — Postman collection + environment covering every current API scenario (§5 above)
+- Swagger UI (catalog-service running) — http://localhost:8082/swagger-ui/index.html
+- `docs/adr/` — architecture decision records:
   [0001 (Maven build)](docs/adr/0001-maven-multi-module-build.md),
   [0002 (config-server native profile)](docs/adr/0002-config-server-native-profile.md),
-  [0003 (native Postgres)](docs/adr/0003-postgres-native-install-for-local-dev.md), and
-  [0004 (Eureka self-preservation)](docs/adr/0004-eureka-single-node-self-preservation.md)
+  [0003 (native Postgres)](docs/adr/0003-postgres-native-install-for-local-dev.md),
+  [0004 (Eureka self-preservation)](docs/adr/0004-eureka-single-node-self-preservation.md),
+  [0005 (Flyway over ddl-auto)](docs/adr/0005-flyway-over-hibernate-ddl-auto.md),
+  [0006 (keyset vs offset pagination)](docs/adr/0006-keyset-vs-offset-pagination.md),
+  [0007 (N+1 fix)](docs/adr/0007-n-plus-one-fix.md), and
+  [0008 (missing config-client dependency)](docs/adr/0008-config-client-dependency-gap.md)
