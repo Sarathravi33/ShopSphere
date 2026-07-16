@@ -1,0 +1,31 @@
+server:
+  port: 8888
+
+spring:
+  application:
+    name: config-server
+  profiles:
+    active: native
+  cloud:
+    config:
+      server:
+        native:
+          # Relative to the working directory the process is started from (this
+          # module's own folder) — kept external to the jar on purpose, so config
+          # can be edited without a rebuild. A real production deployment would back
+          # this onto a Git repository instead (see docs/adr — Phase 0 note below);
+          # native/filesystem is a deliberate local-dev simplification.
+          search-locations: file:./config-repo
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, refresh
+  endpoint:
+    health:
+      show-details: when-authorized
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} %-5level [%thread] %logger{36} - %msg%n"

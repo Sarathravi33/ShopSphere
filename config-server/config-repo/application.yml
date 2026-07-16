@@ -1,0 +1,27 @@
+# Shared defaults for every ShopSphere service pulling from this Config Server —
+# matched by filename "application" regardless of the requesting service's name.
+# Per-service overrides live in <service-name>.yml / <service-name>-<profile>.yml
+# alongside this file, and win over what's defined here.
+
+eureka:
+  client:
+    service-url:
+      defaultZone: http://localhost:8761/eureka/
+  instance:
+    prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, info, metrics, prometheus
+  endpoint:
+    health:
+      show-details: when-authorized
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss} %-5level [%thread] %logger{36} - %msg%n"

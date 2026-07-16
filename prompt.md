@@ -1,0 +1,380 @@
+# ShopSphere — Build Prompts
+
+One ready-to-paste prompt per phase of [implementation_plan.md](implementation_plan.md). Use them one at a time, in order — paste a phase's prompt into a fresh (or continuing) Claude Code session once the prior phase is merged. Each prompt is self-contained: it re-states the goal, the concepts it must land, and the acceptance bar, so it works even in a session that hasn't seen the planning conversation.
+
+Every prompt ends the same way on purpose: **no work is done until an ADR exists for the design call, and no phase is done until the seeded failure mode has actually been reproduced**, not just described. Don't let an implementation skip that.
+
+---
+
+## Phase 0 — Foundation
+
+**Status: mostly complete.** `config-server`, `discovery-server`, and `api-gateway`
+already exist, build, and were verified running end-to-end. What's left is the Kafka
+3-broker cluster + Redis, which were deferred because Docker wasn't installed yet on
+this machine. If Docker Desktop is now available, use the prompt below to finish Phase
+0. If it isn't yet, skip straight to Phase 1 (catalog-service only needs Postgres, which
+is already set up) and come back to this once Docker is ready.
+
+```
+Read implementation_plan.md and concepts.md at the repo root — this is the ShopSphere
+learning project. Finish the remaining part of Phase 0 (Foundation): Kafka + Redis.
+Everything else in Phase 0 is already done — do not recreate config-server,
+discovery-server, api-gateway, the Maven parent pom, .env/.env.example/.gitignore, or
+touch how Postgres is wired (it runs on the developer's native local install, port
+5432 — see scripts.md and docs/adr/0003-postgres-native-install-for-local-dev.md; it is
+NOT in docker-compose.yml).
+
+Stack is fixed: Java 21, Spring Boot 3.2.5, Spring Cloud 2023.0.x, PostgreSQL (native,
+already running), Redis, Kafka. Do not substitute MySQL or a different Spring Boot line.
+
+Build:
+- docker-compose.yml currently holds `services: {}` — add a 3-broker Kafka cluster
+  (KRaft mode, no Zookeeper) and a Redis service to it. Nothing else needs to change in
+  this file.
+- Create the order-events topic (even though order-service doesn't exist yet — just the
+  topic) with replication.factor=3, min.insync.replicas=2.
+- Prove leader election works: kill the broker currently leading the topic's partition
+  with the cluster under light produce load, and capture what happened to in-flight
+  produces and how fast a new leader took over.
+- Every credential/connection value added to docker-compose.yml must come from ${VAR}
+  substitution against .env, never a literal — follow the existing convention.
+
+Concepts to land (see plan §5 for what "done" means):
+- Producer Architecture > Replication, Leader/Follower
+
+Write an ADR at docs/adr/<next-free-number>-kafka-replication-durability.md (check
+docs/adr/ for the next free number — Phase 0's earlier work already used 0001-0004)
+justifying the min.insync.replicas=2 / replication.factor=3 choice against the latency
+cost, per the plan's "senior assessment" bar for this phase. Confirm `docker compose up`
+brings Kafka + Redis up cleanly before declaring Phase 0 fully done.
+```
+
+## Phase 1 — Catalog Service
+
+```
+Read implementation_plan.md §3 Phase 1 and §5 for context — ShopSphere learning project,
+building one concept at a time. Implement Phase 1 (catalog-service) only; Phase 0
+(config-server on :8888, discovery-server/Eureka on :8761, api-gateway on :8081) already
+exists, builds, and runs — do not recreate it, just start it and build against it.
+
+Follow the conventions Phase 0 established:
+- Add `<module>catalog-service</module>` to the root pom.xml; inherit the parent's
+  Spring Boot/Spring Cloud BOM versions, don't redeclare them.
+- Package base: com.shopsphere.catalogservice. Spring Boot main class:
+  CatalogServiceApplication.
+- server.port: 8082 (reserved in implementation_plan.md's port table — don't reuse
+  8081/8761/8888 or guess a port).
+- spring.application.name: catalog-service; pull shared config via
+  spring.config.import: optional:configserver:http://localhost:8888, and register with
+  Eureka (spring-cloud-starter-netflix-eureka-client) the same way api-gateway does.
+- Add a catalog-service.yml (and catalog-service-local.yml if profile-specific values
+  are needed) to config-server/config-repo/ for anything beyond what
+  config-repo/application.yml already provides — don't hardcode Postgres connection
+  details directly in catalog-service's own application.yml.
+- Connect to the native Postgres install (port 5432, database catalog_db, credentials
+  in .env as POSTGRES_ADMIN_USER/POSTGRES_ADMIN_PASSWORD) — this database already exists
+  and was verified via scripts.md; don't create a new one or point at Docker Postgres
+  (docker-compose.yml has no Postgres service).
+
+Build catalog-service (Spring Boot, Spring Data JPA, Postgres):
+- Product entity/repository with a faceted search endpoint (category + price range +
+  in-stock) via a JPA Specification or @Query — this lands "Custom Queries."
+- Deliberately reproduce the N+1 problem on an order-with-items-and-products read path
+  (add a minimal Order/OrderItem model here if needed just to demonstrate it) — turn on
+  Hibernate SQL statistics, write a test/log that shows the query count blow up with one
+  query per item. Then fix it with @EntityGraph or a fetch-join and add a test asserting
+  the query count drops to the expected fixed number. Keep both the "before" reproduction
+  and the "after" fix visible in the commit history or test suite — don't just ship the
+  fixed version with no evidence of the problem.
+- @ConditionalOnProperty("catalog.search.engine", havingValue="elastic") wiring two
+  interchangeable search beans (a JPA-backed one and a stub) — this must be a genuine
+  conditional bean, not just @Profile.
+- Keyset (seek) pagination on the product listing endpoint, not OFFSET-based.
+
+Write docs/adr/<next-free-number>-catalog-pagination-strategy.md (check docs/adr/ for
+the next free number — Phase 0 already used 0001-0004) comparing offset vs keyset
+pagination cost at scale, and a short note/ADR on the N+1 fix. Don't consider this phase done until
+the N+1 reproduction + fix are both demonstrable via tests, per the plan's traceability
+table.
+```
+
+## Phase 2 — Cart Service
+
+```
+Read implementation_plan.md §3 Phase 2 and concepts.md — ShopSphere learning project.
+Implement Phase 2 (cart-service) only; catalog-service and the Phase 0 infra already
+exist.
+
+Build cart-service:
+- Redis-backed cart, fronted by a local ConcurrentHashMap<CartId, Cart> write-through
+  cache.
+- Concurrent add-to-cart correctness: write a test that fires concurrent add-to-cart
+  requests at the same cart and proves no lost updates, using computeIfAbsent/compute on
+  the ConcurrentHashMap (not an external synchronized block).
+
+This phase's real deliverable is the ADR, not just the code: write
+docs/adr/0003-cart-concurrent-map-choice.md explaining, at the depth in concepts.md's
+"HashMap Internals" section, why ConcurrentHashMap's per-bucket locking beats a
+synchronized HashMap or Collections.synchronizedMap or Hashtable for this access
+pattern — reference the bucket-level lock granularity specifically, not just "it's
+thread-safe." If you can't explain why in those terms, re-read concepts.md before
+writing the ADR.
+```
+
+## Phase 3 — Inventory Service
+
+```
+Read implementation_plan.md §3 Phase 3 — ShopSphere learning project. Implement Phase 3
+(inventory-service) only; Phase 0-2 already exist.
+
+Build inventory-service in this exact sequence, keeping each step's evidence (test or
+log) even after you move to the next step:
+1. Naive stock decrement: read-then-write, no locking. Write a load test firing
+   concurrent orders against one SKU with limited stock and prove overselling happens
+   (final stock count goes negative or sold > available).
+2. Add a `synchronized` block around the in-process stock mutation. Re-run the same load
+   test with multiple service instances (or simulate two instances against the same DB)
+   and show this only fixes the single-instance case — cross-instance overselling still
+   happens.
+3. Real fix at the DB level: implement both a pessimistic option (SELECT ... FOR UPDATE)
+   and an optimistic option (@Version column), pick one as the shipped behavior, and
+   justify the isolation level used (READ_COMMITTED vs SERIALIZABLE) against Postgres's
+   actual isolation semantics — Postgres can't produce a true dirty read even at its
+   lowest isolation level, so document precisely what anomaly you can and can't
+   reproduce here instead of claiming a dirty read that Postgres won't actually give you.
+4. Add a ReentrantLock with tryLock(timeout) for a short-lived local "soft hold" cache
+   used during checkout, and explain in a comment/ADR why this needed ReentrantLock's
+   timed/interruptible acquisition instead of synchronized.
+
+Write docs/adr/0004-inventory-concurrency-control.md that explicitly states which fix
+was the real fix and why the in-process synchronized block was a red herring for a
+multi-instance deployment — this articulation is the actual pass/fail bar for this
+phase, per the plan.
+```
+
+## Phase 4 — Pricing Service
+
+```
+Read implementation_plan.md §3 Phase 4 — ShopSphere learning project. Implement Phase 4
+(pricing-service) only; prior phases already exist.
+
+Build pricing-service:
+- DiscountStrategy interface + PercentageDiscountStrategy, FlatAmountDiscountStrategy,
+  BogoDiscountStrategy — exactly one selected per cart at checkout.
+- A PriceComponent decorator chain for add-ons: GiftWrapDecorator,
+  ExtendedWarrantyDecorator, InsuranceDecorator — each independently stackable around a
+  base price, verified by a test that stacks 2+ decorators and checks the combined price.
+
+Write docs/adr/0005-strategy-vs-decorator.md that doesn't just define the two patterns
+but shows the concrete failure mode of swapping them here: what breaks if add-ons were
+modeled as a Strategy (can only pick one at a time — can't combine gift-wrap + warranty)
+and what breaks if discounts were modeled as Decorators (order-dependent stacking of
+rules meant to be mutually exclusive). Use a real code sketch of the broken alternative
+in the ADR, not just prose.
+```
+
+## Phase 5 — Order Service
+
+```
+Read implementation_plan.md §3 Phase 5 — ShopSphere learning project. This is the
+centerpiece phase; implement it fully, catalog/cart/pricing/inventory-service already
+exist from prior phases.
+
+Build order-service:
+- OrderSagaOrchestrator as an explicit state machine (not framework saga magic) driving
+  Reserve-Inventory -> Charge-Payment -> Create-Shipment, with reverse-order
+  compensation on failure at any step. Payment/shipping services don't need to be fully
+  built yet — stub their client calls, but the orchestrator's compensation logic and
+  state transitions must be real and tested, including a test that fails mid-saga and
+  asserts the compensations actually ran in reverse order.
+- Propagation: the main order write is REQUIRED (default); a separate OrderAuditLog
+  write uses REQUIRES_NEW specifically so it survives rollback of the main transaction.
+  Write a test that forces the order transaction to roll back and asserts the audit row
+  still exists.
+- Transactional Outbox: order row + outbox_event row committed in one local transaction;
+  a separate poller publishes to Kafka from the outbox table. This is the concrete
+  mechanism for "no dual-write between Postgres and Kafka" — implement the poller, don't
+  just leave a comment saying you would.
+- Kafka producer config: acks=all, enable.idempotence=true, bounded retries with
+  backoff.
+- Partition the order-events topic by customerId. Write a test with two events from the
+  same customer racing and prove they land on the same partition and process in send
+  order.
+- Checkout fan-out (parallel calls to catalog/pricing/inventory) via a bounded
+  ThreadPoolExecutor (ArrayBlockingQueue + CallerRunsPolicy). Load test that floods it
+  and shows graceful degradation (CallerRunsPolicy kicking in) instead of unbounded
+  queue growth or OOM.
+- An internal fulfillment-dispatch structure using PriorityQueue to surface expedited
+  orders ahead of standard ones.
+
+Write these ADRs, each with the actual trade-off reasoning (not just "we chose X"):
+- docs/adr/0006-saga-orchestration-vs-choreography.md
+- docs/adr/0007-outbox-pattern.md
+- docs/adr/0008-executor-rejection-policy.md
+- docs/adr/0009-priorityqueue-vs-treeset-for-dispatch.md
+
+Don't mark this phase done until every bullet above has a passing test that specifically
+proves the property claimed (rollback survival, ordering under a race, graceful
+degradation under flood, reverse-order compensation) — "it compiles and the happy path
+works" does not meet this phase's bar.
+```
+
+## Phase 6 — Payment Service
+
+```
+Read implementation_plan.md §3 Phase 6 — ShopSphere learning project. Implement Phase 6
+(payment-service) only; order-service's saga orchestrator already calls a stub payment
+client from Phase 5 — replace the stub with a real service.
+
+Build payment-service:
+- Resilience4j CircuitBreaker around the (simulated/mocked) external payment gateway
+  call. Write a test that injects repeated failures, forces the breaker open, and proves
+  the order saga receives a fast-fail response and triggers its compensation path
+  instead of hanging or timing out slowly.
+- Resilience4j Bulkhead isolating the payment-gateway thread pool from a separate
+  fraud-check call's thread pool. Load test: make the fraud-check dependency slow and
+  prove payment-gateway capacity is unaffected (still serves within normal latency).
+
+Write docs/adr/0010-circuit-breaker-bulkhead-tuning.md documenting the specific
+thresholds chosen (failure rate, wait duration in open state, bulkhead pool sizes) and
+why, not just that the patterns were applied.
+```
+
+## Phase 7 — Shipping Service
+
+```
+Read implementation_plan.md §3 Phase 7 — ShopSphere learning project. Implement Phase 7
+(shipping-service) only; order-service's saga already has a stub shipping call to
+replace.
+
+Build shipping-service:
+- @KafkaListener consuming shipment-request events, with explicit `concurrency`
+  configured, a custom ErrorHandler, retry policy, and a dead-letter-topic for
+  exhausted retries.
+- Shipment creation as the final saga step; implement its compensation (cancel shipment)
+  and wire it back into order-service's orchestrator from Phase 5 — this requires
+  touching order-service to add the real (non-stub) call.
+
+Write a short test that pushes a message the listener can't process, exhausts retries,
+and asserts it lands on the dead-letter-topic rather than being silently dropped or
+blocking the partition. Document the concurrency/retry/DLT config choices in
+docs/adr/0011-kafka-listener-error-handling.md.
+```
+
+## Phase 8 — Notification Service
+
+```
+Read implementation_plan.md §3 Phase 8 — ShopSphere learning project. Implement Phase 8
+(notification-service) only; prior phases already exist and are producing the events
+this service will consume.
+
+Build notification-service:
+- Run 3 consumer instances in the same consumer group against order-events. Under a
+  load test, scale one instance down mid-stream and capture the rebalance (log the
+  partition reassignment). Configure and justify cooperative-sticky assignment over
+  range/round-robin, explaining specifically why cooperative-sticky avoids the
+  stop-the-world pause the other strategies have.
+- Manual ack mode (AckMode.MANUAL): only ack after the notification is actually sent,
+  with an idempotency key so a message redelivered after a crash-before-ack doesn't
+  double-send. Write a test that simulates a crash between processing and acking, then
+  redelivers, and proves no duplicate send occurs.
+- @Async for low-priority fire-and-forget notifications vs a virtual-thread-per-task
+  executor (Executors.newVirtualThreadPerTaskExecutor()) for a high-fan-out case (e.g.
+  simulate a 100k-subscriber blast against a slow mocked downstream). Actually benchmark
+  platform-thread-pool vs virtual-thread throughput on this I/O-bound workload and put
+  real numbers in the write-up, not a guess.
+
+Write:
+- docs/adr/0012-consumer-rebalance-strategy.md
+- docs/adr/0013-virtual-threads-vs-platform-threads.md (with the benchmark numbers)
+- docs/adr/0014-choreography-vs-orchestration.md — explicitly contrasting this service's
+  event-choreography style against order-service's saga orchestration from Phase 5, and
+  where the line between the two styles is drawn in this system.
+```
+
+## Phase 9 — Bulk Import Service
+
+```
+Read implementation_plan.md §3 Phase 9 — ShopSphere learning project. Implement Phase 9
+(bulk-import-service) only.
+
+Build bulk-import-service for merchant bulk product uploads (target: multi-GB CSV):
+- First implement the naive version using Files.readAllLines() (or equivalent
+  whole-file load). Demonstrate it failing (OutOfMemoryError or clearly excessive heap
+  use) on a large generated test file — keep this as a documented "before" state
+  (test marked accordingly, or a note in the ADR), don't just skip straight to the fix.
+- Rewrite using BufferedReader line-by-line streaming with backpressure into whatever
+  downstream sink batch-service (Phase 10) will eventually read from.
+- Drop-folder ingestion using java.nio.file.WatchService plus FileChannel for the actual
+  file move/copy, instead of blocking java.io streams.
+- A large order-history export feature (order-service can supply the data via a stub
+  query if it's not fully built out yet) built on MappedByteBuffer for fast
+  random-access writes, benchmarked against a plain sequential buffered write.
+
+Write docs/adr/0015-streaming-vs-inmemory-ingestion.md (include the OOM reproduction
+evidence) and docs/adr/0016-memory-mapped-vs-sequential-export.md with the actual
+benchmark numbers and a clear statement of when memory-mapping wins (large random
+access) vs when it's unnecessary complexity (sequential write already saturates disk
+I/O) — don't default to "NIO is faster," prove it or disprove it with the benchmark.
+```
+
+## Phase 10 — Batch Service
+
+```
+Read implementation_plan.md §3 Phase 10 — ShopSphere learning project. Implement Phase
+10 (batch-service, Spring Batch) only; order-service and bulk-import-service already
+exist.
+
+Build batch-service:
+- Nightly settlement Job: JdbcCursorItemReader over orders -> ItemProcessor (aggregation
+  + tax calc) -> ItemWriter (settlement table + report file), as a standard chunk-
+  oriented step. Tune and record the chunk size chosen and why.
+- Prove chunk-level transaction boundaries: inject a failure partway through a chunk and
+  show only that chunk rolls back, and that the job restarts from the last committed
+  chunk rather than from scratch.
+- Partition the settlement step by region, each partition on its own TaskExecutor
+  thread, and measure wall-clock time vs the single-threaded version on a realistic data
+  volume — put the actual before/after numbers in the write-up.
+- Bulk price-update job consuming the CSV ingested by bulk-import-service (Phase 9),
+  updating millions of SKU rows via chunked batch writes (not one JPA save() per row).
+- Event-driven trigger: a Kafka EndOfDayEvent launches the settlement Job via
+  JobLauncher, replacing/alongside a cron trigger — show both trigger paths exist and
+  which one is authoritative.
+
+Write docs/adr/0017-batch-partitioning-and-triggering.md covering the partitioning
+strategy, the measured parallel-vs-serial numbers, and the event-driven vs cron trigger
+decision.
+```
+
+## Phase 11 — Cross-cutting senior-engineering artifacts
+
+```
+Read implementation_plan.md §3 Phase 11 and §5 — ShopSphere learning project. All
+services from Phases 0-10 already exist. This phase produces documentation artifacts
+about the system as a whole, not new services — but they must be grounded in what was
+actually built, not generic advice.
+
+Produce:
+- docs/system-design.md: trade-off analysis (orchestration vs choreography as actually
+  used across order-service and notification-service, sync vs async checkout, consistency-
+  vs-availability calls made per service) and scalability thinking (which services scale
+  horizontally with zero coordination — catalog, notification — vs which need partition-
+  key discipline — order, inventory — vs inventory's authoritative stock count being a
+  deliberate single logical bottleneck). Reference the actual ADRs from Phases 0-10
+  rather than restating them.
+- docs/engineering-practices/debugging-playbook.md: write the playbook (reproduce ->
+  isolate -> hypothesize -> instrument -> fix -> regression test), then actually use it —
+  reintroduce a race condition into inventory-service on a branch, and write up the real
+  investigation notes as the worked example, following the playbook's own steps in order.
+  Fix it and add the regression test the playbook calls for.
+- docs/runbooks/incident-kafka-consumer-lag.md: run a real simulated incident against the
+  live docker-compose stack — publish a poison-pill message onto order-events that a
+  consumer can't process, watch consumer lag spike, and write the runbook as an actual
+  incident timeline (detection, triage, mitigation via DLT reroute, resolution,
+  postmortem with root cause and follow-up actions) based on what really happened when
+  you ran it, not a hypothetical.
+
+Do not write these as generic best-practice essays — every claim in them should trace to
+something observable in this specific repo (an ADR, a test, a metric, a log line from
+the simulated incident).
+```

@@ -1,0 +1,28 @@
+server:
+  port: 8081
+
+spring:
+  application:
+    name: api-gateway
+  config:
+    import: optional:configserver:http://localhost:8888
+  cloud:
+    gateway:
+      discovery:
+        locator:
+          # Starting point only: auto-creates a route per Eureka-registered service
+          # at /<service-id>/**  (e.g. /catalog-service/**) so the gateway is useful
+          # the moment any service registers, with zero route config. Phase 1 will
+          # replace this with explicit routes (predicates + StripPrefix filters) for
+          # a clean public path like /api/catalog/** — locator-based routing is a
+          # dev convenience, not what a real public API surface should look like.
+          enabled: true
+          lower-case-service-id: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        # "gateway" exposes /actuator/gateway/routes — the fastest way to check
+        # what the discovery locator actually wired up.
+        include: health, info, gateway

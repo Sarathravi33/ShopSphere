@@ -1,0 +1,25 @@
+server:
+  port: 8761
+
+spring:
+  application:
+    name: discovery-server
+  config:
+    # "optional:" so this service can still start standalone if config-server
+    # happens to be down — a registry going down because its *own* config source
+    # is unreachable would be a bad single point of failure to introduce.
+    import: optional:configserver:http://localhost:8888
+
+eureka:
+  client:
+    # This node IS the registry — it doesn't need to register with itself or pull
+    # a peer registry. Flip these to true only once you're running an actual
+    # multi-node Eureka peer cluster for HA.
+    register-with-eureka: false
+    fetch-registry: false
+  server:
+    # Local single-node dev: don't wait out the full 90s self-preservation window
+    # before evicting stale instances — makes restarts of dependent services feel
+    # instant instead of "why is the old instance still listed for a minute".
+    enable-self-preservation: false
+    eviction-interval-timer-in-ms: 5000

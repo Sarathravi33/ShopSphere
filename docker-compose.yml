@@ -1,0 +1,5 @@
+# Postgres now runs on the native install (see scripts.md) — port 5432, already
+# populated. This file is intentionally empty of services until Docker Desktop is
+# installed; Kafka (3-broker) and Redis get added here starting Phase 2/3, per
+# implementation_plan.md and prompt.md.
+services: {}

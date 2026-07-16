@@ -1,0 +1,300 @@
+# ShopSphere — Learning-by-Building E-Commerce Platform
+
+**Goal:** implement each concept from the assessment sheet as one concrete, reviewable feature in a real Spring Boot / microservices e-commerce system — one concept at a time, phase by phase — rather than as isolated toy snippets. Every phase ends with a "senior engineer assessment" checklist: the bar a staff/principal reviewer would hold the PR to, not just "does it compile."
+
+Concepts that are JDK/broker *internals* rather than app-level implementation choices are deliberately **not** built by hand — they're explained in [concepts.md](concepts.md) and referenced from the phase where the built-in type is actually used.
+
+---
+
+## 0. Ground rules
+
+- **One concept, one PR.** Each row in the traceability table (§5) should be able to point at a single commit/PR.
+- **ADR discipline.** Every non-trivial design decision (Strategy vs Decorator, orchestration vs choreography, sync vs async checkout, isolation level choice, etc.) gets a short ADR in `docs/adr/NNNN-title.md` (context → decision → consequences → alternatives rejected). This is where "Technical Communication" and "Design Decisions" get exercised for real. **Numbers are assigned sequentially at the time an ADR is actually written** — the `NNNN-title.md` names mentioned throughout this plan and in `prompt.md` are illustrative filenames, not reserved numbers; always use the next free number in `docs/adr/` when you write one.
+- **Seed real failure modes, don't just narrate them.** N+1 queries, dirty reads, rebalancing, rejected-task storms, and a production incident are *reproduced* under load/tests, not just described.
+- **Local-but-real infra.** Kafka (3-broker) and Redis run via Docker Compose once Docker Desktop is available. PostgreSQL runs on the developer's **native** local install instead of in Docker (see `scripts.md`) — that decision predates Docker Desktop being installed on this machine and is documented in `docs/adr/0003-postgres-native-install-for-local-dev.md`.
+
+---
+
+## 1. Tech stack
+
+| Layer | Choice |
+|---|---|
+| Language / runtime | Java 21 (LTS — needed for virtual threads) |
+| Framework | Spring Boot 3.2.5, Spring Cloud 2023.0.x |
+| Messaging | Apache Kafka (3-broker cluster via Docker Compose) |
+| Persistence | PostgreSQL, **one database per service** (true microservice isolation — see below), Spring Data JPA / Hibernate |
+| Cache / shared state | Redis (cart, rate limiting) |
+| Batch | Spring Batch 5.x |
+| Resilience | Resilience4j |
+| Build | Maven multi-module (single parent `pom.xml`; see [Phase 0 ADR 0001](docs/adr/0001-maven-multi-module-build.md)) |
+| Observability | Micrometer + Prometheus + Grafana, structured logging |
+
+**Local dev credentials & DB topology:** PostgreSQL runs on the developer's **native local install** (port `5432`), not in Docker — see `scripts.md` for the setup/verification scripts and `docs/adr/0003-postgres-native-install-for-local-dev.md` for why. It holds one database per service (`catalog_db`, `pricing_db`, `inventory_db`, `order_db`, `payment_db`, `shipping_db`, `batch_db`) under one shared admin login (`shopsphere_admin`). `cart-service` uses Redis only; `notification-service` is stateless (Kafka-only) — neither needs a database. Credentials live in a git-ignored `.env` at the repo root (copy `.env.example` to `.env` and fill in real values — never commit `.env`); nothing in this plan, any ADR, or any `application.yml` should ever contain a literal password.
+
+`docker-compose.yml` currently defines no services (`services: {}`) — it's reserved for Kafka (3-broker) and Redis, added once Docker Desktop finishes installing (needed starting Phase 2/3, not before). `db/init/01-create-databases.sql` is a dormant leftover from an earlier Dockerized-Postgres approach that was superseded by the native install before any real work depended on it — harmless to keep in case Docker Postgres is ever reintroduced, but not part of the current setup path (see README.md for the current setup path).
+
+### Local port assignments
+
+Reserved up front so later phases don't collide with each other or with other local processes — port `8080` was already taken by something else on this machine, which is why the gateway moved to `8081`.
+
+| Service | Port | Notes |
+|---|---|---|
+| config-server | 8888 | Spring Cloud Config convention |
+| discovery-server | 8761 | Eureka convention |
+| api-gateway | 8081 | moved off 8080 — already in use locally |
+| catalog-service | 8082 | Phase 1 |
+| cart-service | 8083 | Phase 2 |
+| inventory-service | 8084 | Phase 3 |
+| pricing-service | 8085 | Phase 4 |
+| order-service | 8086 | Phase 5 |
+| payment-service | 8087 | Phase 6 |
+| shipping-service | 8088 | Phase 7 |
+| notification-service | 8089 | Phase 8 |
+| bulk-import-service | 8090 | Phase 9 |
+| batch-service | 8091 | Phase 10 |
+| Postgres (native) | 5432 | scripts.md |
+| Redis | 6379 | once Docker is available |
+| Kafka brokers | 9092/9093/9094 | once Docker is available, Phase 0's remaining infra piece |
+
+---
+
+## 2. Service map
+
+```
+                          ┌───────────────────┐
+                          │  Config Server      │◄── all services on startup
+                          └───────────────────┘
+                          ┌───────────────────┐
+                          │  Eureka Discovery   │
+                          └───────────────────┘
+                                   ▲
+                          ┌───────────────────┐
+              client ───► │  API Gateway        │
+                          └───────────────────┘
+                     ┌────────────┼────────────┬───────────────┐
+                     ▼            ▼            ▼               ▼
+             catalog-service  cart-service  pricing-service  inventory-service
+                     │            │            │               │
+                     └─────┬──────┴─────┬──────┴───────┬───────┘
+                           ▼             ▼              ▼
+                     order-service ──► payment-service ──► shipping-service
+                           │  (Saga orchestrator, outbox)
+                           ▼
+                     Kafka: order-events / payment-events / shipping-events
+                           │
+                     ┌─────┴──────┐
+                     ▼            ▼
+           notification-service  batch-service (Spring Batch, event-triggered)
+                                       ▲
+                                 bulk-import-service (large file ingestion)
+```
+
+Each box is its own deployable Spring Boot app, own Postgres schema, communicating synchronously via REST/OpenFeign for queries and asynchronously via Kafka for state-change events.
+
+---
+
+## 3. Phased roadmap
+
+### Phase 0 — Foundation
+**Status: mostly complete.** `config-server`, `discovery-server`, and `api-gateway` are built (Maven multi-module, Java 21, Spring Boot 3.2.5) and were verified running end-to-end — config-server serving shared config, discovery-server showing a healthy registry, api-gateway registering itself as `API-GATEWAY` in Eureka. PostgreSQL is wired via the native local install (see `scripts.md`), not Docker. **Remaining:** the Kafka 3-broker cluster + Redis, deferred until Docker Desktop finishes installing — nothing built so far depends on them.
+
+**Build:** Maven multi-module repo skeleton, `config-server`, `discovery-server` (Eureka), `api-gateway`. Docker Compose reserved for Kafka + Redis once Docker Desktop is available — see README.md for exact run/verify steps for what exists today.
+**Concepts landed:**
+- *Spring Cloud → Config Server*: done — all services pull shared config from it (native file-backed profile locally, see `docs/adr/0002-config-server-native-profile.md`); per-service/per-profile override files (`<service>.yml`, `<service>-<profile>.yml`) get added to `config-server/config-repo/` starting Phase 1, as each service needs one.
+- *Producer Architecture → Replication, Leader/Follower*: **not yet landed** — requires the 3-broker Kafka cluster, which is deferred pending Docker Desktop. Once available: create the `order-events` topic with `replication.factor=3`, `min.insync.replicas=2`; exercise by killing the current partition leader broker mid-produce and observing leader election in the consumer/producer logs, then write the ADR justifying the durability/latency trade-off.
+**Senior assessment:** does config change require a redeploy? (No — verified.) Does killing one broker keep the cluster serving, and is `min.insync.replicas` justified in an ADR against latency cost? (Pending — blocked on Docker Desktop.)
+
+### Phase 1 — Catalog Service (`catalog-service`)
+**Concepts:** JPA/Hibernate (*Custom Queries*, *N+1 Problem*, *Fetch Strategies*), Database Design (*Pagination*), Spring Core (*Conditional Beans*, *Profiles & Configuration*).
+**Concrete work:**
+- `ProductRepository` with a `@Query`/JPA Specification for faceted search (category + price range + in-stock).
+- Deliberately reproduce N+1 on `GET /orders/{id}` → `order.items[].product` (log SQL count with Hibernate statistics), then fix with `@EntityGraph`/fetch-join and prove the query count drop in a test.
+- `@ConditionalOnProperty("catalog.search.engine", havingValue="elastic")` toggling between a JPA-backed search bean and a stub search bean — shows conditional bean wiring, not just `@Profile`.
+- Keyset (seek) pagination for the product listing endpoint instead of `OFFSET` past the first few thousand rows; ADR comparing offset vs keyset pagination cost at scale.
+
+### Phase 2 — Cart Service (`cart-service`)
+**Concepts:** Collections (*ConcurrentHashMap*), Data Structures (*Choosing the Right DS*), Concurrency Design (*Concurrent Programming*).
+**Concrete work:**
+- Server-side cart backed by Redis, with a local `ConcurrentHashMap<CartId, Cart>` write-through cache; concurrent add-to-cart requests merged via `computeIfAbsent`/`compute` (no external lock needed).
+- ADR: why `ConcurrentHashMap` over `synchronized HashMap` over `Collections.synchronizedMap` here — throughput under read-heavy/write-light access pattern.
+- See [concepts.md](concepts.md) for the internals (bucket layout, hashing, collision handling) this design leans on.
+
+### Phase 3 — Inventory Service (`inventory-service`)
+**Concepts:** Thread Safety (*Synchronization*, *ReentrantLock*), Concurrency Design (*Shared Resources*), Transactions (*Isolation Levels*, *Dirty Reads*).
+**Concrete work:**
+- Stock decrement path: first implemented naively (read-then-write, no locking) → load test with concurrent orders on one SKU → demonstrate overselling.
+- Fix #1: `synchronized` block around the in-process stock cache mutation — show it only fixes single-instance races, not cross-instance.
+- Fix #2: DB-level fix — pessimistic `SELECT ... FOR UPDATE` vs optimistic `@Version` column; isolation level bumped to `READ_COMMITTED` (Postgres default) explicitly justified vs `SERIALIZABLE`, with a test that reproduces a dirty read under `READ_UNCOMMITTED`-style access (or documents why Postgres can't even demonstrate true dirty reads — most DBs don't support it — and shows the equivalent non-repeatable-read instead).
+- `ReentrantLock` with `tryLock(timeout)` for a local reservation-hold cache (short-lived "soft hold" during checkout) where you need timed/interruptible acquisition that `synchronized` can't give you.
+**Senior assessment:** can you articulate *why* the DB-level fix is the real fix and the in-process lock was a red herring for a multi-instance service?
+
+### Phase 4 — Pricing Service (`pricing-service`)
+**Concepts:** Behavioral Patterns (*Strategy*), Structural Patterns (*Decorator*), Design Decisions (*Strategy vs Decorator*).
+**Concrete work:**
+- `DiscountStrategy` interface with `PercentageDiscountStrategy`, `FlatAmountDiscountStrategy`, `BogoDiscountStrategy` — one algorithm selected per cart at checkout time.
+- `PriceComponent` decorator chain for line-item add-ons — `GiftWrapDecorator`, `ExtendedWarrantyDecorator`, `InsuranceDecorator` — each wraps and adds to the base price independently and stackably.
+- ADR: *Strategy vs Decorator* — Strategy picks **one** interchangeable algorithm (discount rule), Decorator **stacks** independent add-on behaviors (0..N wrappers) around a stable interface; show what breaks if you modeled add-ons as a Strategy (can't combine two at once) or discounts as Decorators (order-dependent stacking of mutually exclusive rules gets weird fast).
+
+### Phase 5 — Order Service (`order-service`) — the centerpiece
+**Concepts:** Distributed Transactions (*Saga Pattern*, *Compensating Transactions*), Transactions (*Propagation REQUIRED/REQUIRES_NEW*), Data Consistency (*DB + Messaging Atomicity*), Producer Architecture (*Acks & Durability*), Event Driven Systems (*Ordering & Partitioning*), Thread Pools (*ExecutorService*, *Rejection Policies*), Data Structures (*Choosing the Right DS* — priority queue).
+**Concrete work:**
+- **Saga orchestrator**: `OrderSagaOrchestrator` drives Reserve-Inventory → Charge-Payment → Create-Shipment; on failure at any step, issues compensations in reverse (release inventory, refund payment) — implemented as an explicit state machine (not framework magic), so the compensation path is visible and testable.
+- **Propagation**: order write happens in the default `REQUIRED` transaction; the audit-trail write (`OrderAuditLog`) runs in `REQUIRES_NEW` specifically so it survives a rollback of the main order transaction — test that proves the audit row exists even when the order insert is rolled back.
+- **Transactional Outbox**: order row + `outbox_event` row written in the *same* local transaction; a separate poller (or Debezium CDC, your call) publishes to Kafka — this is the concrete answer to "DB + messaging atomicity" (no dual-write between Postgres and Kafka).
+- **Producer config**: `acks=all`, `enable.idempotence=true`, bounded retries with backoff — ADR justifying the throughput cost.
+- **Partitioning**: topic keyed by `customerId` so all of one customer's order events land on the same partition and preserve order; test with two orders from the same customer racing and prove they're processed in send order.
+- **ExecutorService + rejection policy**: checkout fan-out (parallel calls to catalog/pricing/inventory to build the order confirmation) via a bounded `ThreadPoolExecutor` with `ArrayBlockingQueue` + `CallerRunsPolicy`; load test that deliberately floods it and shows graceful degradation instead of `OutOfMemoryError` from an unbounded queue.
+- **PriorityQueue**: expedited/rush orders surfaced ahead of standard orders in an internal fulfillment-dispatch queue — ADR on why `PriorityQueue` over a sorted `TreeSet` here (duplicates allowed, only need the head efficiently, don't need full ordered iteration).
+
+### Phase 6 — Payment Service (`payment-service`)
+**Concepts:** Resilience (*Circuit Breaker*, *Bulkhead Pattern*).
+**Concrete work:**
+- Resilience4j `CircuitBreaker` around the (simulated) external payment gateway call; test forces the breaker open under injected failures and proves the order saga gets a fast-fail compensation trigger instead of hanging.
+- `Bulkhead` isolating the payment-gateway thread pool from the fraud-check thread pool so a slow fraud vendor can't starve payment capacity — load test one dependency slow, prove the other still serves.
+
+### Phase 7 — Shipping Service (`shipping-service`)
+**Concepts:** Distributed Transactions (Saga participant continued), Event Driven Systems (*Kafka Listener Configuration*).
+**Concrete work:** `@KafkaListener` with explicit `concurrency`, custom `ErrorHandler` + retry + dead-letter-topic config; shipment creation as the final saga step, with its own compensation (cancel shipment) wired back into the orchestrator.
+
+### Phase 8 — Notification Service (`notification-service`)
+**Concepts:** Consumer Architecture (*Consumer Groups*, *Consumer Rebalancing*, *Offset Management & Acknowledgements*), Async Processing (*Async Execution*, *Virtual Threads*), Event Driven Systems (*Event Driven Design Principles*).
+**Concrete work:**
+- Run 3 instances in the same consumer group; scale one down mid-load-test and capture the rebalance in logs/metrics; document `partition.assignment.strategy` choice (range vs cooperative-sticky) and why cooperative-sticky avoids the "stop-the-world" rebalance pause.
+- Manual ack (`AckMode.MANUAL`) — ack only after email/SMS actually sent, not on message receipt — with an idempotency key so a re-delivered message after a crash-before-ack doesn't double-send.
+- `@Async` for fire-and-forget low-priority notifications (order-confirmation email) vs a **virtual-thread-per-task executor** (`Executors.newVirtualThreadPerTaskExecutor()`) for the high-fan-out case (marketing blast to 100k subscribers) — benchmark comparing platform-thread pool vs virtual threads on this I/O-bound workload, written up in an ADR.
+- ADR: choreography (services react to events independently, as here) vs orchestration (Phase 5's saga) — why this system uses **both**, deliberately, and where the line is drawn.
+
+### Phase 9 — Bulk Import Service (`bulk-import-service`)
+**Concepts:** IO (*Streaming vs In-Memory*, *BufferedReader*, *Java NIO*, *Memory-Mapped Files*).
+**Concrete work:**
+- Merchant bulk product upload (multi-GB CSV): naive `Files.readAllLines()` version first (OOM on a large file, shown deliberately), then a `BufferedReader`/line-streaming rewrite with backpressure into the batch pipeline (Phase 10).
+- Drop-folder ingestion using `java.nio.file.WatchService` + `FileChannel` for the file move/copy instead of blocking `java.io` streams.
+- A large order-history export feature built on `MappedByteBuffer` (memory-mapped file) for fast random-access writes vs a sequential streamed write — benchmark and ADR on when memory-mapping actually wins (large random access) vs when it's needless complexity (sequential write, where plain buffered streaming already saturates disk I/O).
+
+### Phase 10 — Batch Service (`batch-service`, Spring Batch)
+**Concepts:** Batch Architecture (*Job/Step/Reader/Processor/Writer*), Batch Processing (*Chunk Processing*, *Transaction Management*, *Partitioning*, *Parallel Processing*, *Large Volume Updates*, *Event Driven Batch*).
+**Concrete work:**
+- Nightly settlement job: `ItemReader` (JDBC cursor over `orders`) → `ItemProcessor` (aggregate + tax calc) → `ItemWriter` (settlement table + report file), chunk size tuned and load-tested.
+- Chunk-level transaction boundaries: prove a mid-chunk failure rolls back only that chunk, not the whole job (job restarts from the last committed chunk).
+- **Partitioned** step: settlement partitioned by region, each partition its own thread/JVM-local `TaskExecutor`, for **parallel processing** — measure wall-clock improvement vs single-threaded step.
+- Bulk price-update job feeding off Phase 9's ingested CSV — millions of SKU rows updated via chunked batch writes, not one-row-at-a-time JPA saves.
+- **Event-driven batch trigger**: a Kafka `EndOfDayEvent` (rather than a cron trigger) launches the settlement `Job` via `JobLauncher` — ties batch back into the event-driven backbone instead of being a purely time-scheduled island.
+
+### Phase 11 — Cross-cutting senior-engineering practices
+These aren't a service — they're artifacts produced *about* the system, which is where the four "soft" rows in the sheet actually get exercised:
+
+| Concept | Artifact |
+|---|---|
+| System Design → *Trade-off Analysis* | `docs/system-design.md` — orchestration vs choreography, sync vs async checkout, monolith-vs-microservice boundary for this domain, consistency-vs-availability calls made per service |
+| System Design → *Scalability Thinking* | Same doc: what scales horizontally with zero coordination (catalog, notification) vs what needs partition-key discipline (order, inventory) vs what's a single logical bottleneck by design (inventory's authoritative stock count) |
+| Problem Solving → *Debugging Approach* | `docs/engineering-practices/debugging-playbook.md`, exercised for real: a bug is deliberately seeded (e.g., a race reintroduced into inventory-service), and the fix is done following the playbook (reproduce → isolate → hypothesize → instrument → fix → regression test), with the actual investigation notes kept as the worked example |
+| Ownership → *Production Incident Handling* | `docs/runbooks/incident-kafka-consumer-lag.md` — a simulated incident (poison-pill message spikes consumer lag on `order-events`) run against the real Compose stack, with a timeline, mitigation (DLT reroute), and postmortem written up |
+| Communication → *Technical Communication* | The ADR set itself (`docs/adr/*`), written throughout Phases 0–10, is the deliverable — not retrofitted at the end |
+
+---
+
+## 4. Repo layout
+
+Root is the repo itself (`e:\Assignments\Learnings`) — no wrapping project folder.
+✅ = exists today; everything else is added phase by phase.
+
+```
+pom.xml                        ✅ Maven parent — <modules> gains one line per phase
+docker-compose.yml              ✅ currently `services: {}` — Kafka + Redis once Docker Desktop is ready
+.env / .env.example / .gitignore ✅
+db/init/01-create-databases.sql ✅ dormant — leftover from the superseded Dockerized-Postgres approach
+docs/
+  adr/                           ✅ (Phase 0 ADRs: Maven, config-server profile, native Postgres, Eureka self-preservation)
+  system-design.md                    Phase 11
+  engineering-practices/debugging-playbook.md   Phase 11
+  runbooks/incident-kafka-consumer-lag.md       Phase 11
+config-server/                  ✅ Phase 0
+discovery-server/               ✅ Phase 0
+api-gateway/                    ✅ Phase 0
+catalog-service/                      Phase 1
+cart-service/                         Phase 2
+inventory-service/                    Phase 3
+pricing-service/                      Phase 4
+order-service/                        Phase 5
+payment-service/                      Phase 6
+shipping-service/                     Phase 7
+notification-service/                 Phase 8
+bulk-import-service/                  Phase 9
+batch-service/                        Phase 10
+concepts.md                     ✅
+implementation_plan.md          ✅
+prompt.md                       ✅
+scripts.md                      ✅
+README.md                       ✅
+```
+
+---
+
+## 5. Full concept → implementation traceability
+
+| Sheet category | Sheet item | Landed in | Status |
+|---|---|---|---|
+| Consumer Architecture | Consumer Groups | notification-service, Phase 8 | Implemented |
+| Consumer Architecture | Consumer Rebalancing | notification-service, Phase 8 | Implemented |
+| Consumer Architecture | Offset Management & Acknowledgements | notification-service, Phase 8 | Implemented |
+| Producer Architecture | Producer Acks & Durability | order-service, Phase 5 | Implemented |
+| Producer Architecture | Replication, Leader/Follower | Kafka cluster config, Phase 0 | **Deferred — blocked on Docker Desktop install** |
+| Event Driven Systems | Ordering & Partitioning | order-service, Phase 5 | Implemented |
+| Event Driven Systems | Kafka Listener Configuration | shipping-service, Phase 7 | Implemented |
+| Event Driven Systems | Event Driven Design Principles | notification-service ADR, Phase 8 | Implemented |
+| Spring Core | Conditional Beans | catalog-service, Phase 1 | Implemented |
+| Spring Core | Profiles & Configuration | catalog-service + all services, Phase 1/0 | Implemented |
+| Spring Cloud | Config Server | config-server, Phase 0 | Implemented |
+| Resilience | Circuit Breaker | payment-service, Phase 6 | Implemented |
+| Resilience | Bulkhead Pattern | payment-service, Phase 6 | Implemented |
+| Distributed Transactions | Saga Pattern | order-service, Phase 5 | Implemented |
+| Distributed Transactions | Compensating Transactions | order-service/payment/shipping, Phase 5–7 | Implemented |
+| Async Processing | Async Execution | notification-service, Phase 8 | Implemented |
+| Async Processing | Virtual Threads | notification-service, Phase 8 | Implemented |
+| Transactions | Isolation Levels | inventory-service, Phase 3 | Implemented |
+| Transactions | Dirty Reads | inventory-service, Phase 3 | Implemented |
+| Transactions | Propagation (REQUIRED/REQUIRES_NEW) | order-service, Phase 5 | Implemented |
+| Data Consistency | DB + Messaging Atomicity | order-service (outbox), Phase 5 | Implemented |
+| JPA/Hibernate | Custom Queries | catalog-service, Phase 1 | Implemented |
+| JPA/Hibernate | N+1 Problem | catalog-service, Phase 1 | Implemented |
+| JPA/Hibernate | Fetch Strategies | catalog-service, Phase 1 | Implemented |
+| Database Design | Pagination | catalog-service, Phase 1 | Implemented |
+| Thread Safety | Synchronization | inventory-service, Phase 3 | Implemented |
+| Thread Safety | ReentrantLock | inventory-service, Phase 3 | Implemented |
+| Thread Pools | ExecutorService | order-service, Phase 5 | Implemented |
+| Thread Pools | Rejection Policies | order-service, Phase 5 | Implemented |
+| Concurrency Design | Shared Resources | inventory-service ADR, Phase 3 | Implemented |
+| Concurrency Design | Concurrent Programming | cart-service, Phase 2 | Implemented |
+| Batch Architecture | Job/Step/Reader/Processor/Writer | batch-service, Phase 10 | Implemented |
+| Batch Processing | Chunk Processing | batch-service, Phase 10 | Implemented |
+| Batch Processing | Transaction Management | batch-service, Phase 10 | Implemented |
+| Batch Processing | Partitioning | batch-service, Phase 10 | Implemented |
+| Batch Processing | Parallel Processing | batch-service, Phase 10 | Implemented |
+| Batch Processing | Large Volume Updates | batch-service, Phase 10 | Implemented |
+| Batch Processing | Event Driven Batch | batch-service, Phase 10 | Implemented |
+| Collections | HashMap Internals | — | **Not implemented — see concepts.md** |
+| Collections | Collision Handling | — | **Not implemented — see concepts.md** |
+| Collections | ConcurrentHashMap | cart-service / inventory-service, Phase 2/3 | Implemented |
+| Data Structures | Choosing the Right DS | pricing/cart/order ADRs, Phase 2/5 | Implemented |
+| Behavioral Patterns | Strategy Pattern | pricing-service, Phase 4 | Implemented |
+| Structural Patterns | Decorator Pattern | pricing-service, Phase 4 | Implemented |
+| Design Decisions | Strategy vs Decorator | pricing-service ADR, Phase 4 | Implemented |
+| IO | Streaming vs In-Memory | bulk-import-service, Phase 9 | Implemented |
+| IO | BufferedReader | bulk-import-service, Phase 9 | Implemented |
+| IO | Java NIO | bulk-import-service, Phase 9 | Implemented |
+| IO | Memory Mapped Files | bulk-import-service, Phase 9 | Implemented |
+| System Design | Trade-off Analysis | docs/system-design.md, Phase 11 | Implemented (doc artifact) |
+| System Design | Scalability Thinking | docs/system-design.md, Phase 11 | Implemented (doc artifact) |
+| Problem Solving | Debugging Approach | docs/engineering-practices/, Phase 11 | Implemented (doc artifact) |
+| Ownership | Production Incident Handling | docs/runbooks/, Phase 11 | Implemented (doc artifact) |
+| Communication | Technical Communication | docs/adr/*, throughout | Implemented (doc artifact) |
+
+Two rows — **HashMap Internals** and **Collision Handling** — are genuinely JDK internals rather than an app-level design choice you implement; they're covered in [concepts.md](concepts.md) instead, with a pointer back to the `ConcurrentHashMap` usages (Phase 2/3) that depend on understanding them.
+
+---
+
+## 6. How to work this plan
+
+1. Pick one phase at a time, top to bottom — later phases lean on earlier services (order-service needs inventory/pricing/catalog to exist first).
+2. For every ADR-flagged decision, write the ADR *before* writing the code — it should be able to fail review on its own merits.
+3. Each phase's "senior assessment" line is the definition of done — not "tests pass," but "would this survive a staff engineer's review."

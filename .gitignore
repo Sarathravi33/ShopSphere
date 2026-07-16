@@ -1,0 +1,11 @@
+.env
+
+# Build outputs
+target/
+build/
+*.class
+
+# IDE
+.idea/
+*.iml
+.vscode/
