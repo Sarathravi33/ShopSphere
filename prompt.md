@@ -114,10 +114,11 @@ table.
 
 ## Phase 2 — Cart Service
 
-**Status: deferred.** Needs Redis (Docker Desktop was still installing when Phase 3
-was built instead — see Phase 3's status note below). Nothing later depends on this
-existing yet. Pick this back up once Docker Desktop is confirmed ready; the prompt
-below is otherwise unchanged and still applies as written.
+**Status: complete.** Built after Phase 3 (inventory-service) once Docker Desktop and
+Redis were confirmed working — see `implementation_plan.md`'s Phase 2 section and
+`docs/adr/0011` for what actually shipped, including the measured 12.3x throughput
+number backing the ConcurrentHashMap-vs-single-lock claim. The prompt below is kept as
+the historical record of what was asked for.
 
 ```
 Read implementation_plan.md §3 Phase 2 and concepts.md — ShopSphere learning project.
@@ -132,7 +133,8 @@ Build cart-service:
   the ConcurrentHashMap (not an external synchronized block).
 
 This phase's real deliverable is the ADR, not just the code: write
-docs/adr/0003-cart-concurrent-map-choice.md explaining, at the depth in concepts.md's
+docs/adr/<next-free-number>-cart-concurrent-map-choice.md (check docs/adr/ for the next
+free number) explaining, at the depth in concepts.md's
 "HashMap Internals" section, why ConcurrentHashMap's per-bucket locking beats a
 synchronized HashMap or Collections.synchronizedMap or Hashtable for this access
 pattern — reference the bucket-level lock granularity specifically, not just "it's
@@ -142,17 +144,18 @@ writing the ADR.
 
 ## Phase 3 — Inventory Service
 
-**Status: complete.** Built ahead of Phase 2 (deferred — needs Redis/Docker), since
-inventory-service only needs Postgres and nothing here depends on cart-service
-existing. 18/18 tests passing, verified live. See `implementation_plan.md`'s Phase 3
-section and `docs/adr/0009`/`docs/adr/0010` for what actually shipped, including a real
+**Status: complete.** Was built ahead of Phase 2 at the time (Docker/Redis weren't
+available yet), since inventory-service only needs Postgres and nothing here depends
+on cart-service existing — Phase 2 has since been completed too. 18/18 tests passing,
+verified live. See `implementation_plan.md`'s Phase 3 section and
+`docs/adr/0009`/`docs/adr/0010` for what actually shipped, including a real
 `@Version`-is-entity-wide bug found and fixed along the way. The prompt below is kept
 as the historical record of what was asked for.
 
 ```
 Read implementation_plan.md §3 Phase 3 — ShopSphere learning project. Implement Phase 3
-(inventory-service) only; Phase 0-1 already exist (Phase 2/cart-service is deferred —
-nothing here depends on it).
+(inventory-service) only; Phase 0-1 already exist (Phase 2/cart-service does not need
+to exist first — nothing here depends on it).
 
 Build inventory-service in this exact sequence, keeping each step's evidence (test or
 log) even after you move to the next step:

@@ -1,5 +1,15 @@
-# Postgres now runs on the native install (see scripts.md) — port 5432, already
-# populated. This file is intentionally empty of services until Docker Desktop is
-# installed; Kafka (3-broker) and Redis get added here starting Phase 2/3, per
-# implementation_plan.md and prompt.md.
-services: {}
+# Postgres runs on the native install (see scripts.md) — port 5432, not here.
+# Kafka (3-broker) is still pending — added when a phase actually needs it
+# (order-service, Phase 5+), per the Phase 0 status note in implementation_plan.md.
+services:
+  redis:
+    image: redis:7-alpine
+    container_name: shopsphere-redis
+    restart: unless-stopped
+    ports:
+      - "${REDIS_PORT}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10

@@ -34,10 +34,9 @@
       placeholder module would just be dead weight in the build.
     -->
     <!--
-      cart-service (Phase 2) is deliberately skipped for now — it needs Redis, which
-      needs Docker Desktop, which isn't installed yet. inventory-service (Phase 3) only
-      needs Postgres, so it was built out of the plan's default order; nothing in
-      inventory-service depends on cart-service existing.
+      inventory-service (Phase 3) was built ahead of cart-service (Phase 2) since
+      Docker/Redis weren't available yet when Phase 3 started; nothing in
+      inventory-service depends on cart-service existing. Docker is available now.
     -->
     <modules>
         <module>config-server</module>
@@ -45,6 +44,7 @@
         <module>api-gateway</module>
         <module>catalog-service</module>
         <module>inventory-service</module>
+        <module>cart-service</module>
     </modules>
 
     <dependencyManagement>

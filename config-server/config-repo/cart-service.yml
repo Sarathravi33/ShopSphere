@@ -1,0 +1,14 @@
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+cart:
+  # How long an idle cart survives in Redis before expiring — a week is a fairly
+  # standard e-commerce abandoned-cart retention window.
+  ttl: P7D
+
+logging:
+  level:
+    com.shopsphere.cartservice: debug

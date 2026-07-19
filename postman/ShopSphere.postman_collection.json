@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "8f2b6e3a-1c4d-4a9e-9f7b-shopsphere0001",
     "name": "ShopSphere",
-    "description": "ShopSphere Phase 0/1/3 API scenarios: infra health checks, catalog-service product search/create/lookup (with real assertions, not just requests), keyset pagination chaining, the N+1-exercise demo-order endpoint, and inventory-service's concurrency-safe decrement (plus its insufficient-stock/not-found/admission-gate edge cases). Run folders top-to-bottom with the Collection Runner so chained variables (testSku, productCursor) carry over correctly. Prerequisite: config-server, discovery-server, api-gateway, catalog-service, and inventory-service all running — see README.md. (cart-service/Phase 2 is not yet built — deferred pending Docker/Redis.)",
+    "description": "ShopSphere Phase 0/1/2/3 API scenarios: infra health checks, catalog-service product search/create/lookup (with real assertions, not just requests), keyset pagination chaining, the N+1-exercise demo-order endpoint, inventory-service's concurrency-safe decrement (plus its insufficient-stock/not-found/admission-gate edge cases), and cart-service's add/get/remove/clear (merge semantics, validation). Run folders top-to-bottom with the Collection Runner so chained variables (testSku, productCursor, testCartId) carry over correctly. Prerequisite: config-server, discovery-server, api-gateway, catalog-service, inventory-service, and cart-service all running (plus the Redis container for cart-service) — see README.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -11,11 +11,13 @@
     { "key": "gatewayUrl", "value": "http://localhost:8081", "type": "string" },
     { "key": "catalogServiceUrl", "value": "http://localhost:8082", "type": "string" },
     { "key": "inventoryServiceUrl", "value": "http://localhost:8084", "type": "string" },
+    { "key": "cartServiceUrl", "value": "http://localhost:8083", "type": "string" },
     { "key": "testSku", "value": "", "type": "string" },
     { "key": "createdProductId", "value": "", "type": "string" },
     { "key": "productCursor", "value": "", "type": "string" },
     { "key": "demoOrderId", "value": "1", "type": "string", "description": "Seed this row first via the SQL in the 'Demo Orders' folder description / README.md" },
-    { "key": "testInventorySku", "value": "", "type": "string" }
+    { "key": "testInventorySku", "value": "", "type": "string" },
+    { "key": "testCartId", "value": "", "type": "string" }
   ],
   "item": [
     {
@@ -70,7 +72,7 @@
           }]
         },
         {
-          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE and INVENTORY-SERVICE",
+          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, and CART-SERVICE",
           "request": {
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
@@ -85,6 +87,9 @@
               "});",
               "pm.test('INVENTORY-SERVICE is registered', () => {",
               "    pm.expect(pm.response.text()).to.include('INVENTORY-SERVICE');",
+              "});",
+              "pm.test('CART-SERVICE is registered', () => {",
+              "    pm.expect(pm.response.text()).to.include('CART-SERVICE');",
               "});"
             ]}
           }]
@@ -110,6 +115,21 @@
             "method": "GET",
             "header": [],
             "url": { "raw": "{{inventoryServiceUrl}}/actuator/health", "host": ["{{inventoryServiceUrl}}"], "path": ["actuator", "health"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Cart Service - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{cartServiceUrl}}/actuator/health", "host": ["{{cartServiceUrl}}"], "path": ["actuator", "health"] }
           },
           "event": [{
             "listen": "test",
@@ -608,6 +628,155 @@
             "url": {
               "raw": "{{gatewayUrl}}/inventory-service/api/inventory/{{testInventorySku}}",
               "host": ["{{gatewayUrl}}"], "path": ["inventory-service", "api", "inventory", "{{testInventorySku}}"]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200 via gateway routing', () => pm.response.to.have.status(200));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "7. Cart - Add / Get / Remove / Clear",
+      "description": "Phase 2: server-side cart backed by Redis with a ConcurrentHashMap write-through cache. The concurrency correctness itself (50 concurrent same-cart additions losing no updates, and the ConcurrentHashMap-vs-single-lock throughput comparison) is proven by cart-service's own JUnit tests, not by Postman.",
+      "item": [
+        {
+          "name": "Get Empty Cart (never 404s)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.collectionVariables.set('testCartId', 'cart-postman-' + Date.now());"
+              ]}
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                "const json = pm.response.json();",
+                "pm.test('cartId matches and items is empty', () => {",
+                "    pm.expect(json.cartId).to.eql(pm.collectionVariables.get('testCartId'));",
+                "    pm.expect(json.items).to.eql({});",
+                "});"
+              ]}
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{cartServiceUrl}}/api/carts/{{testCartId}}", "host": ["{{cartServiceUrl}}"], "path": ["api", "carts", "{{testCartId}}"] }
+          }
+        },
+        {
+          "name": "Add Item",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"productId\": \"SKU-POSTMAN-CART-1\",\n  \"quantity\": 2\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{cartServiceUrl}}/api/carts/{{testCartId}}/items", "host": ["{{cartServiceUrl}}"], "path": ["api", "carts", "{{testCartId}}", "items"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Quantity is 2', () => {",
+              "    pm.expect(pm.response.json().items['SKU-POSTMAN-CART-1']).to.eql(2);",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Add Same Item Again (merges, does not overwrite)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"productId\": \"SKU-POSTMAN-CART-1\",\n  \"quantity\": 3\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{cartServiceUrl}}/api/carts/{{testCartId}}/items", "host": ["{{cartServiceUrl}}"], "path": ["api", "carts", "{{testCartId}}", "items"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Quantity merged to 5 (2 + 3)', () => {",
+              "    pm.expect(pm.response.json().items['SKU-POSTMAN-CART-1']).to.eql(5);",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Get Cart (reflects merged quantity)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{cartServiceUrl}}/api/carts/{{testCartId}}", "host": ["{{cartServiceUrl}}"], "path": ["api", "carts", "{{testCartId}}"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Quantity is still 5', () => {",
+              "    pm.expect(pm.response.json().items['SKU-POSTMAN-CART-1']).to.eql(5);",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Add Item - Validation Error (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"productId\": \"\",\n  \"quantity\": 0\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{cartServiceUrl}}/api/carts/{{testCartId}}/items", "host": ["{{cartServiceUrl}}"], "path": ["api", "carts", "{{testCartId}}", "items"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 400 (blank productId / non-positive quantity rejected)', () => pm.response.to.have.status(400));"
+            ]}
+          }]
+        },
+        {
+          "name": "Remove Item",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": { "raw": "{{cartServiceUrl}}/api/carts/{{testCartId}}/items/SKU-POSTMAN-CART-1", "host": ["{{cartServiceUrl}}"], "path": ["api", "carts", "{{testCartId}}", "items", "SKU-POSTMAN-CART-1"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Item is gone', () => {",
+              "    pm.expect(pm.response.json().items).to.not.have.property('SKU-POSTMAN-CART-1');",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Clear Cart (204)",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": { "raw": "{{cartServiceUrl}}/api/carts/{{testCartId}}", "host": ["{{cartServiceUrl}}"], "path": ["api", "carts", "{{testCartId}}"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 204', () => pm.response.to.have.status(204));"
+            ]}
+          }]
+        },
+        {
+          "name": "Gateway -> cart-service - Get Cart (discovery-locator routing)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/cart-service/api/carts/{{testCartId}}",
+              "host": ["{{gatewayUrl}}"], "path": ["cart-service", "api", "carts", "{{testCartId}}"]
             }
           },
           "event": [{

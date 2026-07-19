@@ -6,15 +6,16 @@ concurrency / batch concept, rather than a toy demo. The full concept-to-service
 lives in [implementation_plan.md](implementation_plan.md); this file covers the
 platform itself — what it is, how it's wired, and how to run it.
 
-**Status: Phase 0 (Foundation) mostly complete; Phase 1 (catalog-service) complete;
-Phase 3 (inventory-service) complete.** `config-server`, `discovery-server`,
-`api-gateway`, `catalog-service`, and `inventory-service` exist, build, and have been
-verified running together end-to-end. Kafka (3-broker) and Redis are the one remaining
-Phase 0 piece, deferred until Docker Desktop finishes installing.
-**Phase 2 (cart-service) is deliberately skipped for now** — it needs Redis — and Phase
-3 was built out of order instead, since inventory-service only needs Postgres. Nothing
-in inventory-service depends on cart-service existing; Phase 2 will be picked up once
-Docker Desktop is confirmed ready.
+**Status: Phase 0 (Foundation) mostly complete; Phases 1-3 (catalog-service,
+cart-service, inventory-service) complete.** `config-server`, `discovery-server`,
+`api-gateway`, `catalog-service`, `inventory-service`, and `cart-service` exist, build,
+and have been verified running together end-to-end (6 services + Redis, all live). Docker
+Desktop is now installed and working (WSL2 had to be installed manually after the Store-based
+`wsl --install` path repeatedly failed — see the note in §3 if you hit the same thing).
+Phase 3 was originally built ahead of Phase 2 while Docker wasn't available yet; Phase 2
+(cart-service) followed once Redis was available. **Kafka (3-broker) is still the one
+remaining Phase 0 piece** — deferred until a later phase actually needs it
+(order-service, Phase 5+), not required for anything built so far.
 
 > **This file is updated after every phase is implemented.** If you're reading this to
 > understand "what currently exists and runs," this section and §3/§4 below are the
@@ -41,9 +42,7 @@ Docker Desktop is confirmed ready.
                      ┌─────────────┼─────────────┬───────────────┐
                      ▼             ▼             ▼               ▼
              catalog-service  cart-service  pricing-service  inventory-service
-               ✅ (Phase 1)   (Phase 2,       (Phase 4)        ✅ (Phase 3)
-                              deferred:
-                              needs Redis)
+               ✅ (Phase 1)   ✅ (Phase 2)      (Phase 4)        ✅ (Phase 3)
                      │             │             │               │
                      └──────┬──────┴──────┬──────┴───────┬───────┘
                             ▼             ▼               ▼
@@ -92,9 +91,10 @@ needs to know which service owns which path.
   Compose's Postgres service was introduced. `docker-compose.yml` currently defines no
   services (`services: {}`) as a result. See
   [docs/adr/0003-postgres-native-install-for-local-dev.md](docs/adr/0003-postgres-native-install-for-local-dev.md).
-- **Docker Desktop is being installed** on this machine for Kafka and Redis, needed
-  starting Phase 2/3 — not required for anything that exists today (Phase 0/1 need only
-  Java, Maven, and Postgres).
+- **Docker Desktop is installed and working** on this machine (needed WSL2, which had
+  to be installed manually — see §3). Redis runs via `docker-compose.yml`
+  (`docker compose up -d redis`) for cart-service. Kafka isn't in `docker-compose.yml`
+  yet — added when order-service (Phase 5+) actually needs it.
 - **One database per service**, one shared admin login (`shopsphere_admin`) — true
   microservice data isolation rather than one shared schema.
 - **Credentials never live in committed files.** They're in a git-ignored `.env` — see
@@ -140,9 +140,17 @@ needs to know which service owns which path.
   — explicit routes with `StripPrefix` filters for a clean public path
   (`/api/catalog/**`) haven't been added yet. Not a Phase 1 concept-checklist item, just
   known follow-up; don't assume it's done.
-- **Kafka/Redis are not yet part of this repo's runnable stack.** `docker-compose.yml`
-  is a placeholder until Docker Desktop is confirmed installed; nothing implemented so
-  far depends on them.
+- **Kafka is still not part of this repo's runnable stack** — `docker-compose.yml` only
+  has Redis so far; Kafka gets added when order-service (Phase 5+) actually needs it.
+- **If `wsl --install` fails with a generic "Catastrophic failure"**: on this machine
+  that meant the Microsoft Store / app-package pipeline `wsl --install` depends on was
+  broken, not the underlying Windows features. Fix: enable the two required features
+  directly via DISM (`dism.exe /online /enable-feature /featurename:Microsoft-Windows-Subsystem-Linux /all /norestart`
+  and same for `VirtualMachinePlatform`), restart, then install the WSL app package
+  manually from `https://github.com/microsoft/WSL/releases` (a `.msixbundle`, installed
+  via `Add-AppxPackage`) instead of letting `wsl --install` fetch it through the Store.
+  Docker Desktop doesn't need a specific Linux distro installed — it creates its own
+  internal WSL distros once WSL2 itself works.
 - **Running a service directly (`java -jar ...`) requires the Postgres env vars to
   already be in that process's environment** — `.env` isn't read automatically outside
   Docker Compose. Load it into your shell first: bash — `set -a && source .env && set
@@ -169,6 +177,19 @@ needs to know which service owns which path.
   a concurrency test in one transaction would serialize everything through a single
   connection and defeat the point); they clean up their own seeded rows in
   `@AfterEach` instead.
+- **cart-service's `GET /api/carts/{cartId}` never 404s** — an unseen cart is just an
+  empty cart. Nothing is written to Redis until the first mutation (`addItem`/
+  `removeItem`); a pure read on a never-touched cart leaves no trace in Redis at all.
+- **cart-service requires Redis running** (`docker compose up -d redis` from the repo
+  root) before starting the service or running its tests — same category of
+  requirement as catalog-service/inventory-service needing Postgres env vars, just a
+  different piece of infra.
+- **cart-service's concurrency correctness rests entirely on `ConcurrentHashMap.compute`**
+  — no explicit lock anywhere in `CartService`. See
+  [docs/adr/0011-cart-concurrent-map-choice.md](docs/adr/0011-cart-concurrent-map-choice.md)
+  for the measured throughput difference (12.3x, against `Collections.synchronizedMap`)
+  and concepts.md's "HashMap Internals" section for the bucket-locking mechanics it
+  relies on.
 
 ---
 
@@ -179,8 +200,8 @@ needs to know which service owns which path.
 - Maven 3.9+ — `mvn -version`
 - PostgreSQL installed natively, with the ShopSphere role/databases created — follow
   [scripts.md](scripts.md) if you haven't already (§1 DDL, then §2 to verify)
-- Docker Desktop — only needed once you reach Phase 2/3 (Kafka, Redis); not required
-  for anything below
+- Docker Desktop (with WSL2) — needed for Redis (cart-service). See §3 if
+  `wsl --install` fails with "Catastrophic failure."
 
 ### One-time setup
 1. Clone/open this repo.
@@ -197,7 +218,7 @@ needs to know which service owns which path.
 
    This should complete without errors and produce a runnable jar under
    `<module>/target/` for each of `config-server`, `discovery-server`, `api-gateway`,
-   `catalog-service`, `inventory-service`.
+   `catalog-service`, `inventory-service`, `cart-service`.
 
    To run catalog-service's or inventory-service's tests (both hit the real native
    Postgres install, no mocks/Testcontainers — see `scripts.md`), the Postgres env
@@ -207,6 +228,9 @@ needs to know which service owns which path.
    silently using some default. inventory-service's concurrency tests take a few
    seconds each — they're firing real concurrent threads at real Postgres
    transactions, not mocking anything.
+
+   cart-service's tests need the Redis container running instead:
+   `docker compose up -d redis && mvn -pl cart-service test`.
 
 ---
 
@@ -265,7 +289,16 @@ Verify: `curl http://localhost:8084/actuator/health` → `{"status":"UP"}`. Flyw
 `V1__init_inventory_schema.sql` on first start, creating `inventory_items` in
 `inventory_db`.
 
-To stop everything, `Ctrl+C` each terminal (or `pkill -f <jar-name>`).
+```
+# 6. Redis, then cart-service — new terminal, from repo root
+docker compose up -d redis
+cd cart-service
+set -a && source ../.env && set +a && java -jar target/cart-service-0.1.0-SNAPSHOT.jar
+```
+Verify: `curl http://localhost:8083/actuator/health` → `{"status":"UP"}`.
+
+To stop everything, `Ctrl+C` each terminal (or `pkill -f <jar-name>`). Redis is fine to
+leave running (`docker compose down` to stop it if you want to).
 
 ### Try the full request path
 
@@ -303,26 +336,43 @@ poke at manually — they're proven with exact numbers by
 `Inventory*ConcurrencyTest`/`InventoryIsolationLevelTest`. Run them with:
 `set -a && source .env && set +a && mvn -pl inventory-service test`.
 
+Cart:
+```
+curl http://localhost:8083/api/carts/cart-1   # never 404s — an unseen cart is just empty
+curl -X POST http://localhost:8083/api/carts/cart-1/items -H "Content-Type: application/json" -d '{"productId": "SKU-DEMO-1", "quantity": 2}'
+curl -X POST http://localhost:8083/api/carts/cart-1/items -H "Content-Type: application/json" -d '{"productId": "SKU-DEMO-1", "quantity": 3}'   # merges to 5, doesn't overwrite
+curl -X DELETE http://localhost:8083/api/carts/cart-1/items/SKU-DEMO-1
+curl -X DELETE http://localhost:8083/api/carts/cart-1   # 204, clears it
+```
+
+Same pattern again: the actual concurrency claim (50 concurrent same-cart additions
+lose no updates, and `ConcurrentHashMap` beats a single-lock structure by ~12x under
+independent-key load) is proven by `CartConcurrentAddTest` and
+`ConcurrentHashMapVsSynchronizedThroughputTest`, not by curling it by hand. Run with:
+`docker compose up -d redis && mvn -pl cart-service test`.
+
 ### API documentation (Swagger / OpenAPI)
 
-Both catalog-service and inventory-service serve a generated OpenAPI 3 spec — nothing
-hand-maintained separately; it's built from the `@Tag`/`@Operation`/`@Schema`
-annotations on the controllers/DTOs, so it can't drift out of sync with the actual code
-the way a hand-written spec can.
+catalog-service, inventory-service, and cart-service each serve a generated OpenAPI 3
+spec — nothing hand-maintained separately; it's built from the
+`@Tag`/`@Operation`/`@Schema` annotations on the controllers/DTOs, so it can't drift
+out of sync with the actual code the way a hand-written spec can.
 
 - Catalog Swagger UI: http://localhost:8082/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Inventory Swagger UI: http://localhost:8084/swagger-ui/index.html (spec: `/v3/api-docs`)
+- Cart Swagger UI: http://localhost:8083/swagger-ui/index.html (spec: `/v3/api-docs`)
 
 ### Postman collection
 
 [postman/ShopSphere.postman_collection.json](postman/ShopSphere.postman_collection.json)
 (+ [postman/ShopSphere.postman_environment.json](postman/ShopSphere.postman_environment.json))
-covers every HTTP scenario both services currently support — infra health checks,
-product create (success/duplicate-409/validation-400), search with each filter, keyset
-pagination across two pages (chained via a captured `nextCursor`), get-by-sku
-(found/404), the demo-order endpoint (seeded/404), inventory create/get/decrement
-(success/insufficient-stock-409/not-found-404/validation-400), and requests routed
-through the gateway's discovery-locator for both services. Every request has real
+covers every HTTP scenario all three domain services currently support — infra health
+checks, product create (success/duplicate-409/validation-400), search with each
+filter, keyset pagination across two pages (chained via a captured `nextCursor`),
+get-by-sku (found/404), the demo-order endpoint (seeded/404), inventory
+create/get/decrement (success/insufficient-stock-409/not-found-404/validation-400),
+cart add/get/remove/clear (merge semantics, validation-400), and requests routed
+through the gateway's discovery-locator for all three services. Every request has real
 `pm.test` assertions, not just a saved call — import both files into Postman, or run
 headlessly with [Newman](https://github.com/postmanlabs/newman):
 
@@ -331,11 +381,12 @@ npx newman run postman/ShopSphere.postman_collection.json -e postman/ShopSphere.
 ```
 
 Run folders top-to-bottom (or use the Collection Runner) — a few requests chain
-variables from the one before (`testSku`, `productCursor`, `testInventorySku`). All
-five services must be running first (§5); the whole collection (29 requests, 47
-assertions) has been run against this exact stack and passes cleanly. (inventory's
-actual *concurrency* correctness isn't and can't be meaningfully tested via Postman's
-single-threaded requests — that's what `Inventory*ConcurrencyTest` is for, see above.)
+variables from the one before (`testSku`, `productCursor`, `testInventorySku`,
+`testCartId`). All six services (plus Redis) must be running first (§5); the whole
+collection (38 requests, 63 assertions) has been run against this exact stack and
+passes cleanly. (Every service's actual *concurrency* correctness isn't and can't be
+meaningfully tested via Postman's single-threaded requests — that's what the
+respective `*ConcurrencyTest`/`*ThroughputTest` classes are for, see above.)
 
 ---
 
@@ -360,5 +411,6 @@ single-threaded requests — that's what `Inventory*ConcurrencyTest` is for, see
   [0006 (keyset vs offset pagination)](docs/adr/0006-keyset-vs-offset-pagination.md),
   [0007 (N+1 fix)](docs/adr/0007-n-plus-one-fix.md),
   [0008 (missing config-client dependency)](docs/adr/0008-config-client-dependency-gap.md),
-  [0009 (inventory concurrency control)](docs/adr/0009-inventory-concurrency-control.md), and
-  [0010 (SKU admission gate)](docs/adr/0010-sku-admission-gate.md)
+  [0009 (inventory concurrency control)](docs/adr/0009-inventory-concurrency-control.md),
+  [0010 (SKU admission gate)](docs/adr/0010-sku-admission-gate.md), and
+  [0011 (cart ConcurrentHashMap choice)](docs/adr/0011-cart-concurrent-map-choice.md)

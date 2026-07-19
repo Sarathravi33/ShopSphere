@@ -96,13 +96,13 @@ Each box is its own deployable Spring Boot app, own Postgres schema, communicati
 ## 3. Phased roadmap
 
 ### Phase 0 — Foundation
-**Status: mostly complete.** `config-server`, `discovery-server`, and `api-gateway` are built (Maven multi-module, Java 21, Spring Boot 3.2.5) and were verified running end-to-end — config-server serving shared config, discovery-server showing a healthy registry, api-gateway registering itself as `API-GATEWAY` in Eureka. PostgreSQL is wired via the native local install (see `scripts.md`), not Docker. **Remaining:** the Kafka 3-broker cluster + Redis, deferred until Docker Desktop finishes installing — nothing built so far depends on them.
+**Status: mostly complete.** `config-server`, `discovery-server`, and `api-gateway` are built (Maven multi-module, Java 21, Spring Boot 3.2.5) and were verified running end-to-end — config-server serving shared config, discovery-server showing a healthy registry, api-gateway registering itself as `API-GATEWAY` in Eureka. PostgreSQL is wired via the native local install (see `scripts.md`), not Docker. **Remaining:** the Kafka 3-broker cluster, deferred until a phase that actually needs it (order-service, Phase 5+) — nothing built so far depends on it. Docker Desktop itself is now installed and working (Redis is running via `docker-compose.yml` as of Phase 2) — the earlier blocker was Docker-specific (WSL2 wasn't installed), not Kafka-specific, so Kafka is now a "when needed" deferral rather than an infrastructure blocker.
 
-**Build:** Maven multi-module repo skeleton, `config-server`, `discovery-server` (Eureka), `api-gateway`. Docker Compose reserved for Kafka + Redis once Docker Desktop is available — see README.md for exact run/verify steps for what exists today.
+**Build:** Maven multi-module repo skeleton, `config-server`, `discovery-server` (Eureka), `api-gateway`. Docker Compose now runs Redis (Phase 2); Kafka reserved for whichever phase needs it first.
 **Concepts landed:**
 - *Spring Cloud → Config Server*: done — all services pull shared config from it (native file-backed profile locally, see `docs/adr/0002-config-server-native-profile.md`); per-service/per-profile override files (`<service>.yml`, `<service>-<profile>.yml`) get added to `config-server/config-repo/` starting Phase 1, as each service needs one.
-- *Producer Architecture → Replication, Leader/Follower*: **not yet landed** — requires the 3-broker Kafka cluster, which is deferred pending Docker Desktop. Once available: create the `order-events` topic with `replication.factor=3`, `min.insync.replicas=2`; exercise by killing the current partition leader broker mid-produce and observing leader election in the consumer/producer logs, then write the ADR justifying the durability/latency trade-off.
-**Senior assessment:** does config change require a redeploy? (No — verified.) Does killing one broker keep the cluster serving, and is `min.insync.replicas` justified in an ADR against latency cost? (Pending — blocked on Docker Desktop.)
+- *Producer Architecture → Replication, Leader/Follower*: **not yet landed** — requires the 3-broker Kafka cluster, deferred until order-service (Phase 5+) actually needs it. Once built: create the `order-events` topic with `replication.factor=3`, `min.insync.replicas=2`; exercise by killing the current partition leader broker mid-produce and observing leader election in the consumer/producer logs, then write the ADR justifying the durability/latency trade-off.
+**Senior assessment:** does config change require a redeploy? (No — verified.) Does killing one broker keep the cluster serving, and is `min.insync.replicas` justified in an ADR against latency cost? (Pending — deferred to Phase 5+.)
 
 ### Phase 1 — Catalog Service (`catalog-service`)
 **Status: complete.** Built, tested (9/9 tests passing, including the N+1 query-count
@@ -124,15 +124,21 @@ real HTTP against real Postgres.
 **Follow-up hardening (post-Phase-1-completion):** detailed Javadoc added across every public class/method in catalog-service; springdoc-openapi wired in (`OpenApiConfig` + `@Tag`/`@Operation`/`@Schema` annotations on controllers and DTOs) — Swagger UI at `/swagger-ui/index.html`, spec at `/v3/api-docs`; a `POST /api/products` create endpoint was added (blank-SKU pre-check plus a `DataIntegrityViolationException` catch as the actual race-safe guarantee, returning 409 either way) specifically so the API had a way to seed its own data — a GET-only API can't be meaningfully "tested end-to-end," it can only be inspected against whatever happens to already be in the database. A Postman collection + environment (`postman/`) covers every scenario with real `pm.test` assertions (not just saved requests) and was run against the live stack with Newman — 18 requests, 31 assertions, 0 failures.
 
 ### Phase 2 — Cart Service (`cart-service`)
-**Status: deferred.** Needs Redis, which needs Docker Desktop, which was still
-installing when Phase 3 started. Nothing in Phase 3 (or any later phase built so far)
-depends on this — will be picked up once Docker Desktop is confirmed ready.
+**Status: complete.** Built after Docker Desktop (and WSL2, installed manually after
+the Store-based path failed) was confirmed working. 7/7 tests passing, verified
+running live end-to-end — registered with Eureka, add/get/remove/clear all exercised
+over real HTTP against the real Redis container, plus gateway discovery-locator
+routing confirmed.
 
 **Concepts:** Collections (*ConcurrentHashMap*), Data Structures (*Choosing the Right DS*), Concurrency Design (*Concurrent Programming*).
 **Concrete work:**
 - Server-side cart backed by Redis, with a local `ConcurrentHashMap<CartId, Cart>` write-through cache; concurrent add-to-cart requests merged via `computeIfAbsent`/`compute` (no external lock needed).
 - ADR: why `ConcurrentHashMap` over `synchronized HashMap` over `Collections.synchronizedMap` here — throughput under read-heavy/write-light access pattern.
 - See [concepts.md](concepts.md) for the internals (bucket layout, hashing, collision handling) this design leans on.
+
+**What actually shipped, concretely:** `CartService` mutates its local `ConcurrentHashMap<String, Cart>` exclusively through `compute`/`computeIfAbsent` — never a lock, never `synchronized`, never `Collections.synchronizedMap`. `CartConcurrentAddTest` proves correctness: 50 concurrent `+1` additions to the same cart/product land as exactly 50, no lost updates. `ConcurrentHashMapVsSynchronizedThroughputTest` isolates the lock-granularity variable from Redis I/O entirely (a fixed artificial delay stands in for "work," no network involved) and measures the throughput claim directly: **72ms vs 884ms — a measured 12.3x difference**, against a ~16x theoretical ceiling for 16 independent keys. `CartRedisWriteThroughTest` proves the write-through is real (not just an in-memory illusion) the same way inventory-service proved its concurrency bug — by constructing a second, independently-created `CartService` with its own empty cache and showing it can still read what the first instance wrote. Full reasoning in `docs/adr/0011`.
+
+**Also extended per the now-standing convention:** detailed Javadoc, springdoc-openapi (Swagger UI + spec), and a new Postman folder (add/get/remove/clear, merge semantics, validation) — the full collection across all three domain services now runs 38 requests / 63 assertions against the live 6-service-plus-Redis stack with Newman, 0 failures.
 
 ### Phase 3 — Inventory Service (`inventory-service`)
 **Status: complete.** Built out of the plan's default order (ahead of Phase 2 — see
@@ -231,10 +237,11 @@ docker-compose.yml              ✅ currently `services: {}` — Kafka + Redis o
 .env / .env.example / .gitignore ✅
 db/init/01-create-databases.sql ✅ dormant — leftover from the superseded Dockerized-Postgres approach
 docs/
-  adr/                           ✅ 0001-0010 so far (Maven, config-server profile,
+  adr/                           ✅ 0001-0011 so far (Maven, config-server profile,
                                     native Postgres, Eureka self-preservation, Flyway,
                                     keyset pagination, N+1 fix, config-client gap,
-                                    inventory concurrency control, SKU admission gate)
+                                    inventory concurrency control, SKU admission gate,
+                                    cart ConcurrentHashMap choice)
   system-design.md                    Phase 11
   engineering-practices/debugging-playbook.md   Phase 11
   runbooks/incident-kafka-consumer-lag.md       Phase 11
@@ -242,7 +249,7 @@ config-server/                  ✅ Phase 0
 discovery-server/               ✅ Phase 0
 api-gateway/                    ✅ Phase 0
 catalog-service/                ✅ Phase 1
-cart-service/                         Phase 2 — deferred, needs Redis/Docker
+cart-service/                   ✅ Phase 2 — built after inventory-service, once Docker/Redis were ready
 inventory-service/              ✅ Phase 3 — built ahead of Phase 2, needs only Postgres
 pricing-service/                      Phase 4
 order-service/                        Phase 5

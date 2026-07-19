@@ -1,0 +1,18 @@
+# Self-contained test config (no config-server dependency) — same pattern as
+# catalog-service/inventory-service. Points at the real Redis container
+# (docker compose up -d redis) started for this project.
+spring:
+  cloud:
+    config:
+      enabled: false
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+cart:
+  ttl: P7D
+
+eureka:
+  client:
+    enabled: false
