@@ -124,6 +124,10 @@ real HTTP against real Postgres.
 **Follow-up hardening (post-Phase-1-completion):** detailed Javadoc added across every public class/method in catalog-service; springdoc-openapi wired in (`OpenApiConfig` + `@Tag`/`@Operation`/`@Schema` annotations on controllers and DTOs) — Swagger UI at `/swagger-ui/index.html`, spec at `/v3/api-docs`; a `POST /api/products` create endpoint was added (blank-SKU pre-check plus a `DataIntegrityViolationException` catch as the actual race-safe guarantee, returning 409 either way) specifically so the API had a way to seed its own data — a GET-only API can't be meaningfully "tested end-to-end," it can only be inspected against whatever happens to already be in the database. A Postman collection + environment (`postman/`) covers every scenario with real `pm.test` assertions (not just saved requests) and was run against the live stack with Newman — 18 requests, 31 assertions, 0 failures.
 
 ### Phase 2 — Cart Service (`cart-service`)
+**Status: deferred.** Needs Redis, which needs Docker Desktop, which was still
+installing when Phase 3 started. Nothing in Phase 3 (or any later phase built so far)
+depends on this — will be picked up once Docker Desktop is confirmed ready.
+
 **Concepts:** Collections (*ConcurrentHashMap*), Data Structures (*Choosing the Right DS*), Concurrency Design (*Concurrent Programming*).
 **Concrete work:**
 - Server-side cart backed by Redis, with a local `ConcurrentHashMap<CartId, Cart>` write-through cache; concurrent add-to-cart requests merged via `computeIfAbsent`/`compute` (no external lock needed).
@@ -131,6 +135,12 @@ real HTTP against real Postgres.
 - See [concepts.md](concepts.md) for the internals (bucket layout, hashing, collision handling) this design leans on.
 
 ### Phase 3 — Inventory Service (`inventory-service`)
+**Status: complete.** Built out of the plan's default order (ahead of Phase 2 — see
+above), since inventory-service only needs Postgres. 18/18 tests passing, including
+exact-number proofs of every concurrency claim below, and verified running live —
+registered with Eureka, create/get/decrement all exercised over real HTTP against real
+Postgres, plus gateway discovery-locator routing confirmed.
+
 **Concepts:** Thread Safety (*Synchronization*, *ReentrantLock*), Concurrency Design (*Shared Resources*), Transactions (*Isolation Levels*, *Dirty Reads*).
 **Concrete work:**
 - Stock decrement path: first implemented naively (read-then-write, no locking) → load test with concurrent orders on one SKU → demonstrate overselling.
@@ -138,6 +148,12 @@ real HTTP against real Postgres.
 - Fix #2: DB-level fix — pessimistic `SELECT ... FOR UPDATE` vs optimistic `@Version` column; isolation level bumped to `READ_COMMITTED` (Postgres default) explicitly justified vs `SERIALIZABLE`, with a test that reproduces a dirty read under `READ_UNCOMMITTED`-style access (or documents why Postgres can't even demonstrate true dirty reads — most DBs don't support it — and shows the equivalent non-repeatable-read instead).
 - `ReentrantLock` with `tryLock(timeout)` for a local reservation-hold cache (short-lived "soft hold" during checkout) where you need timed/interruptible acquisition that `synchronized` can't give you.
 **Senior assessment:** can you articulate *why* the DB-level fix is the real fix and the in-process lock was a red herring for a multi-instance service?
+
+**What actually shipped, concretely:** `InventoryService` keeps all four strategies side by side on purpose — `decrementNaive` and `decrementSynchronizedInProcess` exist only so their tests can falsify them, `decrementPessimistic` (`SELECT ... FOR UPDATE` via `@Lock(PESSIMISTIC_WRITE)`) is the only one `InventoryController` calls. `InventorySynchronizedConcurrencyTest` proves the "red herring" concretely: exactly 5/10 concurrent requests succeed when routed through one `InventoryService` instance, but more than 5 succeed the moment a second, independently-constructed instance (standing in for a second deployed replica) is introduced — same code, same lock type, different outcome. `InventoryIsolationLevelTest` uses raw JDBC (bypassing JPA) to prove Postgres cannot produce a true dirty read at any isolation level (it silently maps `READ_UNCOMMITTED` to `READ_COMMITTED`), then proves the anomaly `READ_COMMITTED` *does* allow — a non-repeatable read — and that `REPEATABLE_READ` prevents that same anomaly. `SkuAdmissionGate` (`docs/adr/0010`) layers a `ReentrantLock`-based fail-fast admission gate in front of the pessimistic fix, specifically not the correctness mechanism itself — a genuine architectural distinction (load-shedding vs. correctness) worth being able to articulate on its own.
+
+**Real bug found and fixed along the way:** `@Version` is entity-wide in JPA, not scoped per code path — the first pass had every write (including the "naive" one) going through `repository.save(item)`, which made the naive/synchronized paths accidentally conflict-safe via Hibernate's automatic version check and defeated the entire exercise. Fixed by having those two paths write through a bulk JPQL `UPDATE` (`InventoryItemRepository.bulkUpdateAvailableQuantity`) that bypasses the persistence context entirely — itself a realistic stand-in for the kind of raw update naive code could issue without ever knowing a version column existed. Full writeup in `docs/adr/0009`.
+
+**Also extended per the now-standing convention:** detailed Javadoc, springdoc-openapi (Swagger UI + spec), and a new Postman folder (create/get/decrement across all its success and failure scenarios, plus a gateway-routed check) — run against the live 5-service stack with Newman: 29 requests, 47 assertions, 0 failures.
 
 ### Phase 4 — Pricing Service (`pricing-service`)
 **Concepts:** Behavioral Patterns (*Strategy*), Structural Patterns (*Decorator*), Design Decisions (*Strategy vs Decorator*).
@@ -215,9 +231,10 @@ docker-compose.yml              ✅ currently `services: {}` — Kafka + Redis o
 .env / .env.example / .gitignore ✅
 db/init/01-create-databases.sql ✅ dormant — leftover from the superseded Dockerized-Postgres approach
 docs/
-  adr/                           ✅ 0001-0008 so far (Maven, config-server profile,
+  adr/                           ✅ 0001-0010 so far (Maven, config-server profile,
                                     native Postgres, Eureka self-preservation, Flyway,
-                                    keyset pagination, N+1 fix, config-client gap)
+                                    keyset pagination, N+1 fix, config-client gap,
+                                    inventory concurrency control, SKU admission gate)
   system-design.md                    Phase 11
   engineering-practices/debugging-playbook.md   Phase 11
   runbooks/incident-kafka-consumer-lag.md       Phase 11
@@ -225,8 +242,8 @@ config-server/                  ✅ Phase 0
 discovery-server/               ✅ Phase 0
 api-gateway/                    ✅ Phase 0
 catalog-service/                ✅ Phase 1
-cart-service/                         Phase 2
-inventory-service/                    Phase 3
+cart-service/                         Phase 2 — deferred, needs Redis/Docker
+inventory-service/              ✅ Phase 3 — built ahead of Phase 2, needs only Postgres
 pricing-service/                      Phase 4
 order-service/                        Phase 5
 payment-service/                      Phase 6

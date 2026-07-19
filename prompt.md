@@ -114,6 +114,11 @@ table.
 
 ## Phase 2 — Cart Service
 
+**Status: deferred.** Needs Redis (Docker Desktop was still installing when Phase 3
+was built instead — see Phase 3's status note below). Nothing later depends on this
+existing yet. Pick this back up once Docker Desktop is confirmed ready; the prompt
+below is otherwise unchanged and still applies as written.
+
 ```
 Read implementation_plan.md §3 Phase 2 and concepts.md — ShopSphere learning project.
 Implement Phase 2 (cart-service) only; catalog-service and the Phase 0 infra already
@@ -137,9 +142,17 @@ writing the ADR.
 
 ## Phase 3 — Inventory Service
 
+**Status: complete.** Built ahead of Phase 2 (deferred — needs Redis/Docker), since
+inventory-service only needs Postgres and nothing here depends on cart-service
+existing. 18/18 tests passing, verified live. See `implementation_plan.md`'s Phase 3
+section and `docs/adr/0009`/`docs/adr/0010` for what actually shipped, including a real
+`@Version`-is-entity-wide bug found and fixed along the way. The prompt below is kept
+as the historical record of what was asked for.
+
 ```
 Read implementation_plan.md §3 Phase 3 — ShopSphere learning project. Implement Phase 3
-(inventory-service) only; Phase 0-2 already exist.
+(inventory-service) only; Phase 0-1 already exist (Phase 2/cart-service is deferred —
+nothing here depends on it).
 
 Build inventory-service in this exact sequence, keeping each step's evidence (test or
 log) even after you move to the next step:
@@ -160,8 +173,9 @@ log) even after you move to the next step:
    used during checkout, and explain in a comment/ADR why this needed ReentrantLock's
    timed/interruptible acquisition instead of synchronized.
 
-Write docs/adr/0004-inventory-concurrency-control.md that explicitly states which fix
-was the real fix and why the in-process synchronized block was a red herring for a
+Write docs/adr/<next-free-number>-inventory-concurrency-control.md (check docs/adr/ for
+the next free number) that explicitly states which fix was the real fix and why the
+in-process synchronized block was a red herring for a
 multi-instance deployment — this articulation is the actual pass/fail bar for this
 phase, per the plan.
 ```

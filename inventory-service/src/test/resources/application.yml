@@ -1,0 +1,29 @@
+# Self-contained test config (no config-server dependency) — same pattern as
+# catalog-service. Points at the native Postgres inventory_db;
+# POSTGRES_ADMIN_PASSWORD must be set in the environment, no default.
+spring:
+  cloud:
+    config:
+      enabled: false
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_INVENTORY:inventory_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    password: ${POSTGRES_ADMIN_PASSWORD}
+    # Concurrency tests deliberately run many overlapping transactions — the default
+    # pool (10) is enough, but pin it explicitly so a future default change elsewhere
+    # doesn't silently under-provision these tests and produce misleading timeouts
+    # instead of the race conditions actually being tested.
+    hikari:
+      maximum-pool-size: 15
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+inventory:
+  admission-gate:
+    timeout-millis: 200
+
+eureka:
+  client:
+    enabled: false
