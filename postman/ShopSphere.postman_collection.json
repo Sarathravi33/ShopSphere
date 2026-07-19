@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "8f2b6e3a-1c4d-4a9e-9f7b-shopsphere0001",
     "name": "ShopSphere",
-    "description": "ShopSphere Phase 0/1/2/3/4 API scenarios: infra health checks, catalog-service product search/create/lookup (with real assertions, not just requests), keyset pagination chaining, the N+1-exercise demo-order endpoint, inventory-service's concurrency-safe decrement (plus its insufficient-stock/not-found/admission-gate edge cases), cart-service's add/get/remove/clear (merge semantics, validation), and pricing-service's quote endpoint (each discount type, stacked add-ons, validation). Run folders top-to-bottom with the Collection Runner so chained variables (testSku, productCursor, testCartId) carry over correctly. Prerequisite: config-server, discovery-server, api-gateway, catalog-service, inventory-service, cart-service, and pricing-service all running (plus the Redis container for cart-service) — see README.md.",
+    "description": "ShopSphere Phase 0/1/2/3/4/5 API scenarios: infra health checks, catalog-service product search/create/lookup (with real assertions, not just requests), keyset pagination chaining, the N+1-exercise demo-order endpoint, inventory-service's concurrency-safe decrement (plus its insufficient-stock/not-found/admission-gate edge cases), cart-service's add/get/remove/clear (merge semantics, validation), pricing-service's quote endpoint (each discount type, stacked add-ons, validation), and order-service's checkout Saga (success through to a real Kafka-published outbox event, plus payment-decline and unknown-SKU compensation, each proving inventory was actually released). Run folders top-to-bottom with the Collection Runner so chained variables (testSku, productCursor, testCartId, testOrderSku1/2) carry over correctly. Prerequisite: config-server, discovery-server, api-gateway, catalog-service, inventory-service, cart-service, pricing-service, and order-service all running (plus the Redis container for cart-service and the 3-broker Kafka cluster for order-service) — see README.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -13,12 +13,17 @@
     { "key": "inventoryServiceUrl", "value": "http://localhost:8084", "type": "string" },
     { "key": "cartServiceUrl", "value": "http://localhost:8083", "type": "string" },
     { "key": "pricingServiceUrl", "value": "http://localhost:8085", "type": "string" },
+    { "key": "orderServiceUrl", "value": "http://localhost:8086", "type": "string" },
     { "key": "testSku", "value": "", "type": "string" },
     { "key": "createdProductId", "value": "", "type": "string" },
     { "key": "productCursor", "value": "", "type": "string" },
     { "key": "demoOrderId", "value": "1", "type": "string", "description": "Seed this row first via the SQL in the 'Demo Orders' folder description / README.md" },
     { "key": "testInventorySku", "value": "", "type": "string" },
-    { "key": "testCartId", "value": "", "type": "string" }
+    { "key": "testCartId", "value": "", "type": "string" },
+    { "key": "testOrderSku1", "value": "", "type": "string" },
+    { "key": "testOrderSku2", "value": "", "type": "string" },
+    { "key": "checkoutOrderId", "value": "", "type": "string" },
+    { "key": "inventoryQtyBeforeDeclineTest", "value": "", "type": "string" }
   ],
   "item": [
     {
@@ -73,7 +78,7 @@
           }]
         },
         {
-          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, and PRICING-SERVICE",
+          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, PRICING-SERVICE, and ORDER-SERVICE",
           "request": {
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
@@ -94,6 +99,9 @@
               "});",
               "pm.test('PRICING-SERVICE is registered', () => {",
               "    pm.expect(pm.response.text()).to.include('PRICING-SERVICE');",
+              "});",
+              "pm.test('ORDER-SERVICE is registered', () => {",
+              "    pm.expect(pm.response.text()).to.include('ORDER-SERVICE');",
               "});"
             ]}
           }]
@@ -149,6 +157,21 @@
             "method": "GET",
             "header": [],
             "url": { "raw": "{{pricingServiceUrl}}/actuator/health", "host": ["{{pricingServiceUrl}}"], "path": ["actuator", "health"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Order Service - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{orderServiceUrl}}/actuator/health", "host": ["{{orderServiceUrl}}"], "path": ["actuator", "health"] }
           },
           "event": [{
             "listen": "test",
@@ -956,6 +979,243 @@
             "listen": "test",
             "script": { "type": "text/javascript", "exec": [
               "pm.test('Status code is 400 (empty lineItems rejected)', () => pm.response.to.have.status(400));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "9. Order - Checkout Saga",
+      "description": "Phase 5: the checkout Saga end to end against the real stack — pricing quote, inventory reservation, the payment/shipping stubs, and completion (with a real outbox row published to Kafka's order-events topic, verifiable separately via kafka-console-consumer — see docs/adr/0015). Also covers both compensation paths: a payment decline (PaymentClient.DECLINE_THRESHOLD, unitPrice >= 100000.00) and an unknown SKU, each proving the reserved inventory was actually released back, not just that the order shows CANCELLED. Requires config-server, discovery-server, inventory-service, pricing-service, and order-service running, plus the 3-broker Kafka cluster up (docker compose).",
+      "item": [
+        {
+          "name": "Seed Inventory Item 1 For Checkout",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.collectionVariables.set('testOrderSku1', 'SKU-POSTMAN-ORDER-1-' + Date.now());"
+              ]}
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                "pm.test('Initial quantity is 20', () => {",
+                "    pm.expect(pm.response.json().availableQuantity).to.eql(20);",
+                "});"
+              ]}
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"sku\": \"{{testOrderSku1}}\",\n  \"initialQuantity\": 20\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{inventoryServiceUrl}}/api/inventory", "host": ["{{inventoryServiceUrl}}"], "path": ["api", "inventory"] }
+          }
+        },
+        {
+          "name": "Seed Inventory Item 2 For Checkout",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.collectionVariables.set('testOrderSku2', 'SKU-POSTMAN-ORDER-2-' + Date.now());"
+              ]}
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test('Status code is 201', () => pm.response.to.have.status(201));",
+                "pm.test('Initial quantity is 20', () => {",
+                "    pm.expect(pm.response.json().availableQuantity).to.eql(20);",
+                "});"
+              ]}
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"sku\": \"{{testOrderSku2}}\",\n  \"initialQuantity\": 20\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{inventoryServiceUrl}}/api/inventory", "host": ["{{inventoryServiceUrl}}"], "path": ["api", "inventory"] }
+          }
+        },
+        {
+          "name": "Checkout - Success, Full Saga Completes (200)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"postman-customer-1\",\n  \"items\": [\n    {\"sku\": \"{{testOrderSku1}}\", \"unitPrice\": 19.99, \"quantity\": 2},\n    {\"sku\": \"{{testOrderSku2}}\", \"unitPrice\": 9.99, \"quantity\": 3}\n  ],\n  \"discountType\": \"NONE\",\n  \"discountValue\": null,\n  \"addOns\": [],\n  \"expedited\": true\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{orderServiceUrl}}/api/orders/checkout", "host": ["{{orderServiceUrl}}"], "path": ["api", "orders", "checkout"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Status is COMPLETED', () => pm.expect(json.status).to.eql('COMPLETED'));",
+              "pm.test('Total is 69.95 (2 x 19.99 + 3 x 9.99)', () => {",
+              "    pm.expect(json.total).to.eql(69.95);",
+              "});",
+              "pm.collectionVariables.set('checkoutOrderId', json.orderId);"
+            ]}
+          }]
+        },
+        {
+          "name": "Get Order By Id - Found (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{orderServiceUrl}}/api/orders/{{checkoutOrderId}}", "host": ["{{orderServiceUrl}}"], "path": ["api", "orders", "{{checkoutOrderId}}"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Status is COMPLETED', () => pm.expect(json.status).to.eql('COMPLETED'));",
+              "pm.test('Has both line items', () => pm.expect(json.items.length).to.eql(2));",
+              "pm.test('Expedited flag was preserved', () => pm.expect(json.expedited).to.be.true);"
+            ]}
+          }]
+        },
+        {
+          "name": "Get Order By Id - Not Found (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{orderServiceUrl}}/api/orders/999999999", "host": ["{{orderServiceUrl}}"], "path": ["api", "orders", "999999999"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 404', () => pm.response.to.have.status(404));"
+            ]}
+          }]
+        },
+        {
+          "name": "Verify Inventory Decremented After Checkout",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{inventoryServiceUrl}}/api/inventory/{{testOrderSku1}}", "host": ["{{inventoryServiceUrl}}"], "path": ["api", "inventory", "{{testOrderSku1}}"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Quantity reflects the checkout reservation (20 - 2 = 18)', () => {",
+              "    pm.expect(json.availableQuantity).to.eql(18);",
+              "});",
+              "pm.collectionVariables.set('inventoryQtyBeforeDeclineTest', json.availableQuantity);"
+            ]}
+          }]
+        },
+        {
+          "name": "Checkout - Payment Declined Triggers Compensation (422)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"postman-customer-2\",\n  \"items\": [\n    {\"sku\": \"{{testOrderSku1}}\", \"unitPrice\": 100000.00, \"quantity\": 1}\n  ],\n  \"discountType\": \"NONE\",\n  \"discountValue\": null,\n  \"addOns\": [],\n  \"expedited\": false\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{orderServiceUrl}}/api/orders/checkout", "host": ["{{orderServiceUrl}}"], "path": ["api", "orders", "checkout"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 422 (Saga failed, fully compensated)', () => pm.response.to.have.status(422));",
+              "pm.test('Error explains the payment decline', () => {",
+              "    pm.expect(pm.response.json().error).to.include('payment declined');",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Verify Inventory Unaffected By Declined Payment (Compensation Proof)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{inventoryServiceUrl}}/api/inventory/{{testOrderSku1}}", "host": ["{{inventoryServiceUrl}}"], "path": ["api", "inventory", "{{testOrderSku1}}"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Quantity is unchanged from before the declined checkout (reservation was released)', () => {",
+              "    pm.expect(pm.response.json().availableQuantity).to.eql(Number(pm.collectionVariables.get('inventoryQtyBeforeDeclineTest')));",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Checkout - Unknown SKU Aborts Saga (422)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"postman-customer-3\",\n  \"items\": [\n    {\"sku\": \"SKU-DOES-NOT-EXIST\", \"unitPrice\": 5.00, \"quantity\": 1}\n  ],\n  \"discountType\": \"NONE\",\n  \"discountValue\": null,\n  \"addOns\": [],\n  \"expedited\": false\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{orderServiceUrl}}/api/orders/checkout", "host": ["{{orderServiceUrl}}"], "path": ["api", "orders", "checkout"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 422', () => pm.response.to.have.status(422));",
+              "pm.test('Error explains the inventory reservation failure', () => {",
+              "    pm.expect(pm.response.json().error).to.include('inventory reservation failed');",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Checkout - Validation Error, Empty Items (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"postman-customer-4\",\n  \"items\": [],\n  \"discountType\": \"NONE\",\n  \"discountValue\": null,\n  \"addOns\": [],\n  \"expedited\": false\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{orderServiceUrl}}/api/orders/checkout", "host": ["{{orderServiceUrl}}"], "path": ["api", "orders", "checkout"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 400 (empty items rejected)', () => pm.response.to.have.status(400));"
+            ]}
+          }]
+        },
+        {
+          "name": "Gateway -> order-service - Checkout (discovery-locator routing)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"postman-customer-gateway\",\n  \"items\": [\n    {\"sku\": \"{{testOrderSku2}}\", \"unitPrice\": 9.99, \"quantity\": 1}\n  ],\n  \"discountType\": \"NONE\",\n  \"discountValue\": null,\n  \"addOns\": [],\n  \"expedited\": false\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": {
+              "raw": "{{gatewayUrl}}/order-service/api/orders/checkout",
+              "host": ["{{gatewayUrl}}"], "path": ["order-service", "api", "orders", "checkout"]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200 (routed through the gateway)', () => pm.response.to.have.status(200));",
+              "pm.test('Status is COMPLETED', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));"
             ]}
           }]
         }

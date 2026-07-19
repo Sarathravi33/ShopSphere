@@ -1,0 +1,49 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_ORDER:order_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    password: ${POSTGRES_ADMIN_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+  flyway:
+    enabled: true
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
+    producer:
+      # Durability, not just "fire and forget" — see docs/adr/0013 (topic-level
+      # min.insync.replicas) and docs/adr/0015 (this producer config specifically).
+      acks: all
+      # Idempotence requires acks=all and is what makes bounded retries safe: without
+      # it, a retried send after a transient timeout could duplicate a message if the
+      # original actually succeeded server-side but the ack was lost in transit.
+      properties:
+        enable.idempotence: true
+        retries: 5
+        retry.backoff.ms: 500
+        max.in.flight.requests.per.connection: 5
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+order:
+  kafka:
+    order-events-topic: order-events
+  outbox:
+    # How often OutboxPoller checks for unpublished events.
+    poll-interval-ms: 1000
+  checkout:
+    fan-out:
+      # Bounded ThreadPoolExecutor backing the checkout confirmation fan-out — see
+      # docs/adr/0016.
+      core-pool-size: 4
+      max-pool-size: 4
+      queue-capacity: 8
+
+logging:
+  level:
+    com.shopsphere.orderservice: debug

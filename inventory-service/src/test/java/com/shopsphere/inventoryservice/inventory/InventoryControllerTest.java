@@ -96,4 +96,33 @@ class InventoryControllerTest {
                                 {"quantity": 1}"""))
                 .andExpect(status().isNotFound());
     }
+
+    @Test
+    void releasingRestoresPreviouslyDecrementedStock() throws Exception {
+        String sku = "SKU-CONTROLLER-TEST-RELEASE";
+        mockMvc.perform(post("/api/inventory").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"sku": "%s", "initialQuantity": 10}""".formatted(sku)))
+                .andExpect(status().isCreated());
+
+        mockMvc.perform(post("/api/inventory/" + sku + "/decrement").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"quantity": 4}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableQuantity").value(6));
+
+        mockMvc.perform(post("/api/inventory/" + sku + "/release").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"quantity": 4}"""))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableQuantity").value(10));
+    }
+
+    @Test
+    void releasingUnknownSkuReturns404() throws Exception {
+        mockMvc.perform(post("/api/inventory/SKU-DOES-NOT-EXIST/release").contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {"quantity": 1}"""))
+                .andExpect(status().isNotFound());
+    }
 }

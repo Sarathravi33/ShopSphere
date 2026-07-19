@@ -46,6 +46,7 @@
         <module>inventory-service</module>
         <module>cart-service</module>
         <module>pricing-service</module>
+        <module>order-service</module>
     </modules>
 
     <dependencyManagement>

@@ -31,7 +31,7 @@ Concepts that are JDK/broker *internals* rather than app-level implementation ch
 
 **Local dev credentials & DB topology:** PostgreSQL runs on the developer's **native local install** (port `5432`), not in Docker — see `scripts.md` for the setup/verification scripts and `docs/adr/0003-postgres-native-install-for-local-dev.md` for why. It holds one database per service (`catalog_db`, `pricing_db`, `inventory_db`, `order_db`, `payment_db`, `shipping_db`, `batch_db`) under one shared admin login (`shopsphere_admin`). `cart-service` uses Redis only; `notification-service` is stateless (Kafka-only) — neither needs a database. Credentials live in a git-ignored `.env` at the repo root (copy `.env.example` to `.env` and fill in real values — never commit `.env`); nothing in this plan, any ADR, or any `application.yml` should ever contain a literal password.
 
-`docker-compose.yml` currently defines no services (`services: {}`) — it's reserved for Kafka (3-broker) and Redis, added once Docker Desktop finishes installing (needed starting Phase 2/3, not before). `db/init/01-create-databases.sql` is a dormant leftover from an earlier Dockerized-Postgres approach that was superseded by the native install before any real work depended on it — harmless to keep in case Docker Postgres is ever reintroduced, but not part of the current setup path (see README.md for the current setup path).
+`docker-compose.yml` now runs Redis (added Phase 2, for cart-service) and a 3-broker Kafka KRaft cluster (added Phase 5, for order-service's transactional outbox — `apache/kafka:3.7.0`, no ZooKeeper, no persistent volumes). `db/init/01-create-databases.sql` is a dormant leftover from an earlier Dockerized-Postgres approach that was superseded by the native install before any real work depended on it — harmless to keep in case Docker Postgres is ever reintroduced, but not part of the current setup path (see README.md for the current setup path).
 
 ### Local port assignments
 
@@ -96,13 +96,13 @@ Each box is its own deployable Spring Boot app, own Postgres schema, communicati
 ## 3. Phased roadmap
 
 ### Phase 0 — Foundation
-**Status: mostly complete.** `config-server`, `discovery-server`, and `api-gateway` are built (Maven multi-module, Java 21, Spring Boot 3.2.5) and were verified running end-to-end — config-server serving shared config, discovery-server showing a healthy registry, api-gateway registering itself as `API-GATEWAY` in Eureka. PostgreSQL is wired via the native local install (see `scripts.md`), not Docker. **Remaining:** the Kafka 3-broker cluster, deferred until a phase that actually needs it (order-service, Phase 5+) — nothing built so far depends on it. Docker Desktop itself is now installed and working (Redis is running via `docker-compose.yml` as of Phase 2) — the earlier blocker was Docker-specific (WSL2 wasn't installed), not Kafka-specific, so Kafka is now a "when needed" deferral rather than an infrastructure blocker.
+**Status: complete.** `config-server`, `discovery-server`, and `api-gateway` are built (Maven multi-module, Java 21, Spring Boot 3.2.5) and were verified running end-to-end — config-server serving shared config, discovery-server showing a healthy registry, api-gateway registering itself as `API-GATEWAY` in Eureka. PostgreSQL is wired via the native local install (see `scripts.md`), not Docker. The one piece left after Phases 1-4, the Kafka 3-broker cluster, was built as part of Phase 5 once order-service actually needed it — see below.
 
-**Build:** Maven multi-module repo skeleton, `config-server`, `discovery-server` (Eureka), `api-gateway`. Docker Compose now runs Redis (Phase 2); Kafka reserved for whichever phase needs it first.
+**Build:** Maven multi-module repo skeleton, `config-server`, `discovery-server` (Eureka), `api-gateway`. Docker Compose runs Redis (Phase 2) and a 3-broker Kafka KRaft cluster (Phase 5).
 **Concepts landed:**
 - *Spring Cloud → Config Server*: done — all services pull shared config from it (native file-backed profile locally, see `docs/adr/0002-config-server-native-profile.md`); per-service/per-profile override files (`<service>.yml`, `<service>-<profile>.yml`) get added to `config-server/config-repo/` starting Phase 1, as each service needs one.
-- *Producer Architecture → Replication, Leader/Follower*: **not yet landed** — requires the 3-broker Kafka cluster, deferred until order-service (Phase 5+) actually needs it. Once built: create the `order-events` topic with `replication.factor=3`, `min.insync.replicas=2`; exercise by killing the current partition leader broker mid-produce and observing leader election in the consumer/producer logs, then write the ADR justifying the durability/latency trade-off.
-**Senior assessment:** does config change require a redeploy? (No — verified.) Does killing one broker keep the cluster serving, and is `min.insync.replicas` justified in an ADR against latency cost? (Pending — deferred to Phase 5+.)
+- *Producer Architecture → Replication, Leader/Follower*: **landed in Phase 5.** 3-broker KRaft cluster (`apache/kafka:3.7.0`), `order-events` topic with `replication.factor=3`, `min.insync.replicas=2`. Exercised live: 60 messages produced with the current partition leader broker killed mid-stream — zero producer errors, leader failed over, 60/60 messages present on re-consume. See `docs/adr/0013-kafka-replication-durability.md`.
+**Senior assessment:** does config change require a redeploy? (No — verified.) Does killing one broker keep the cluster serving, and is `min.insync.replicas` justified in an ADR against latency cost? (Yes — verified live, see ADR 0013.)
 
 ### Phase 1 — Catalog Service (`catalog-service`)
 **Status: complete.** Built, tested (9/9 tests passing, including the N+1 query-count
@@ -178,15 +178,28 @@ with no infra dependency, so its tests run standalone with no other services up.
 **Also extended per the now-standing convention:** detailed Javadoc, springdoc-openapi (Swagger UI + spec), and a new Postman folder (all four discount types, stacked add-ons, both validation failures) — the full collection across all four domain services now runs 46 requests / 77 assertions against the live 7-service stack with Newman, 0 failures.
 
 ### Phase 5 — Order Service (`order-service`) — the centerpiece
+**Status: complete.** Built, tested (10/10 tests passing: 3 Saga scenarios — happy path,
+payment-decline compensation, partial-reservation-failure compensation — a `REQUIRES_NEW`
+audit-survives-rollback proof, a live Kafka partitioning proof, a `CallerRunsPolicy`
+executor proof, a priority-queue proof, and 2 controller tests), and verified running
+live end-to-end against the full stack (config-server,
+discovery-server, api-gateway, inventory-service, pricing-service, order-service, plus
+Redis and a 3-broker Kafka cluster) — a real checkout completed through every saga step
+with its outbox event genuinely consumed off `order-events`, and a real payment-decline
+compensation confirmed by re-reading inventory before/after. One real bug surfaced only
+by live verification (not caught by any test in isolation): `OrderController.getById`
+threw `LazyInitializationException` until fixed with the same `@EntityGraph` technique
+ADR 0007 established in catalog-service — a good example of why "start the service and
+hit it" catches things unit/integration tests alone don't.
 **Concepts:** Distributed Transactions (*Saga Pattern*, *Compensating Transactions*), Transactions (*Propagation REQUIRED/REQUIRES_NEW*), Data Consistency (*DB + Messaging Atomicity*), Producer Architecture (*Acks & Durability*), Event Driven Systems (*Ordering & Partitioning*), Thread Pools (*ExecutorService*, *Rejection Policies*), Data Structures (*Choosing the Right DS* — priority queue).
 **Concrete work:**
-- **Saga orchestrator**: `OrderSagaOrchestrator` drives Reserve-Inventory → Charge-Payment → Create-Shipment; on failure at any step, issues compensations in reverse (release inventory, refund payment) — implemented as an explicit state machine (not framework magic), so the compensation path is visible and testable.
-- **Propagation**: order write happens in the default `REQUIRED` transaction; the audit-trail write (`OrderAuditLog`) runs in `REQUIRES_NEW` specifically so it survives a rollback of the main order transaction — test that proves the audit row exists even when the order insert is rolled back.
-- **Transactional Outbox**: order row + `outbox_event` row written in the *same* local transaction; a separate poller (or Debezium CDC, your call) publishes to Kafka — this is the concrete answer to "DB + messaging atomicity" (no dual-write between Postgres and Kafka).
-- **Producer config**: `acks=all`, `enable.idempotence=true`, bounded retries with backoff — ADR justifying the throughput cost.
-- **Partitioning**: topic keyed by `customerId` so all of one customer's order events land on the same partition and preserve order; test with two orders from the same customer racing and prove they're processed in send order.
-- **ExecutorService + rejection policy**: checkout fan-out (parallel calls to catalog/pricing/inventory to build the order confirmation) via a bounded `ThreadPoolExecutor` with `ArrayBlockingQueue` + `CallerRunsPolicy`; load test that deliberately floods it and shows graceful degradation instead of `OutOfMemoryError` from an unbounded queue.
-- **PriorityQueue**: expedited/rush orders surfaced ahead of standard orders in an internal fulfillment-dispatch queue — ADR on why `PriorityQueue` over a sorted `TreeSet` here (duplicates allowed, only need the head efficiently, don't need full ordered iteration).
+- **Saga orchestrator** ✅: `OrderSagaOrchestrator` drives Reserve-Inventory → Charge-Payment (stub) → Create-Shipment (stub); on failure at any step past the point the order row exists, releases whatever inventory was already reserved, in reverse order — implemented as an explicit state machine (not framework magic), so the compensation path is visible and testable. Payment/shipping are in-process stubs (a `PaymentClient` with a deterministic decline sentinel, a `ShippingClient` that always succeeds) — real payment-service/shipping-service integration is Phases 6-7's job, not this one's. See `docs/adr/0014-saga-orchestration.md`.
+- **Propagation** ✅: order writes use the default `REQUIRED` transaction; the audit-trail write (`OrderAuditLog`) runs in `REQUIRES_NEW` specifically so it survives a rollback of the main order transaction — `OrderAuditServiceTest.auditRowSurvivesRollbackOfTheSurroundingTransaction` proves the audit row exists even when its caller's transaction rolls back.
+- **Transactional Outbox** ✅: order row + `outbox_event` row written in the *same* local transaction (`OrderService.completeOrder`); a scheduled poller (`OutboxPoller`, not CDC) publishes to Kafka afterward — this is the concrete answer to "DB + messaging atomicity" (no dual-write between Postgres and Kafka). See `docs/adr/0015-transactional-outbox-and-producer-config.md`.
+- **Producer config** ✅: `acks=all`, `enable.idempotence=true`, bounded retries with backoff — same ADR as above justifies the throughput cost against the durability guarantee.
+- **Partitioning** ✅: topic keyed by `customerId` so all of one customer's order events land on the same partition and preserve order; `OrderEventPartitioningTest` proves this against the real 3-broker, 6-partition cluster with 4 customers' interleaved events.
+- **ExecutorService + rejection policy** ✅: checkout requests run through a bounded `ThreadPoolExecutor` (`ArrayBlockingQueue` + `CallerRunsPolicy`) rather than directly on the request thread; `CheckoutExecutorPolicyTest` proves the bounded-saturation → caller-runs behavior deterministically with latches, not timing. See `docs/adr/0016-checkout-executor-policy.md`.
+- **PriorityQueue** ✅: expedited orders surfaced ahead of standard ones in `FulfillmentDispatchQueue`, backed by `PriorityBlockingQueue` (not a hand-rolled lock around a plain `PriorityQueue` — the JDK already provides this). `FulfillmentDispatchQueueTest` proves both the ordering and thread-safety under concurrent producers. See `docs/adr/0017-fulfillment-dispatch-priority-queue.md`.
 
 ### Phase 6 — Payment Service (`payment-service`)
 **Concepts:** Resilience (*Circuit Breaker*, *Bulkhead Pattern*).
@@ -242,15 +255,18 @@ Root is the repo itself (`e:\Assignments\Learnings`) — no wrapping project fol
 
 ```
 pom.xml                        ✅ Maven parent — <modules> gains one line per phase
-docker-compose.yml              ✅ currently `services: {}` — Kafka + Redis once Docker Desktop is ready
+docker-compose.yml              ✅ Redis (Phase 2) + 3-broker Kafka KRaft cluster (Phase 5)
 .env / .env.example / .gitignore ✅
 db/init/01-create-databases.sql ✅ dormant — leftover from the superseded Dockerized-Postgres approach
 docs/
-  adr/                           ✅ 0001-0012 so far (Maven, config-server profile,
+  adr/                           ✅ 0001-0017 so far (Maven, config-server profile,
                                     native Postgres, Eureka self-preservation, Flyway,
                                     keyset pagination, N+1 fix, config-client gap,
                                     inventory concurrency control, SKU admission gate,
-                                    cart ConcurrentHashMap choice, Strategy vs Decorator)
+                                    cart ConcurrentHashMap choice, Strategy vs Decorator,
+                                    Kafka replication/durability, Saga orchestration,
+                                    transactional outbox + producer config, checkout
+                                    executor policy, fulfillment dispatch PriorityQueue)
   system-design.md                    Phase 11
   engineering-practices/debugging-playbook.md   Phase 11
   runbooks/incident-kafka-consumer-lag.md       Phase 11
@@ -261,7 +277,7 @@ catalog-service/                ✅ Phase 1
 cart-service/                   ✅ Phase 2 — built after inventory-service, once Docker/Redis were ready
 inventory-service/              ✅ Phase 3 — built ahead of Phase 2, needs only Postgres
 pricing-service/                ✅ Phase 4 — pure computation, no persistence at all
-order-service/                        Phase 5
+order-service/                  ✅ Phase 5 — the Saga orchestrator, transactional outbox, and this repo's first Kafka producer
 payment-service/                      Phase 6
 shipping-service/                     Phase 7
 notification-service/                 Phase 8
@@ -284,7 +300,7 @@ README.md                       ✅
 | Consumer Architecture | Consumer Rebalancing | notification-service, Phase 8 | Implemented |
 | Consumer Architecture | Offset Management & Acknowledgements | notification-service, Phase 8 | Implemented |
 | Producer Architecture | Producer Acks & Durability | order-service, Phase 5 | Implemented |
-| Producer Architecture | Replication, Leader/Follower | Kafka cluster config, Phase 0 | **Deferred — blocked on Docker Desktop install** |
+| Producer Architecture | Replication, Leader/Follower | Kafka cluster config, Phase 0 (landed in Phase 5) | Implemented |
 | Event Driven Systems | Ordering & Partitioning | order-service, Phase 5 | Implemented |
 | Event Driven Systems | Kafka Listener Configuration | shipping-service, Phase 7 | Implemented |
 | Event Driven Systems | Event Driven Design Principles | notification-service ADR, Phase 8 | Implemented |

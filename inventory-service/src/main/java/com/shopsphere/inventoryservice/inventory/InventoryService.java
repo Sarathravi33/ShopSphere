@@ -97,6 +97,22 @@ public class InventoryService {
     }
 
     /**
+     * Releases previously-reserved stock back — the compensating action for a Saga
+     * that reserved stock via {@link #decrementPessimistic} and then failed at a later
+     * step (order-service, Phase 5). Same row lock as the decrement path, for the same
+     * reason: correct regardless of instance count, no JVM-local state involved.
+     *
+     * @return the new available quantity after the release
+     */
+    @Transactional
+    public int increment(String sku, int quantity) {
+        InventoryItem item = repository.findBySkuForUpdate(sku)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No inventory item for sku " + sku));
+        item.setAvailableQuantity(item.getAvailableQuantity() + quantity);
+        return item.getAvailableQuantity();
+    }
+
+    /**
      * Step 3's alternative: no row lock at all — relies entirely on the {@code
      * @Version} column. Two concurrent transactions can both read the same version,
      * but only the first to commit succeeds; the second's {@code UPDATE ... WHERE

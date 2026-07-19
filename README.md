@@ -6,18 +6,23 @@ concurrency / batch concept, rather than a toy demo. The full concept-to-service
 lives in [implementation_plan.md](implementation_plan.md); this file covers the
 platform itself — what it is, how it's wired, and how to run it.
 
-**Status: Phase 0 (Foundation) mostly complete; Phases 1-4 (catalog-service,
-cart-service, inventory-service, pricing-service) complete.** `config-server`,
+**Status: Phase 0 (Foundation) complete; Phases 1-5 (catalog-service, cart-service,
+inventory-service, pricing-service, order-service) complete.** `config-server`,
 `discovery-server`, `api-gateway`, `catalog-service`, `inventory-service`,
-`cart-service`, and `pricing-service` exist, build, and have been verified running
-together end-to-end (7 services + Redis, all live). Docker Desktop is now installed
-and working (WSL2 had to be installed manually after the Store-based `wsl --install`
-path repeatedly failed — see the note in §3 if you hit the same thing). Phase 3 was
-originally built ahead of Phase 2 while Docker wasn't available yet; Phase 2
-(cart-service) followed once Redis was available; Phase 4 (pricing-service) is pure
-computation with no persistence, so it had no infra dependency at all. **Kafka
-(3-broker) is still the one remaining Phase 0 piece** — deferred until a later phase
-actually needs it (order-service, Phase 5+), not required for anything built so far.
+`cart-service`, `pricing-service`, and `order-service` exist, build, and have been
+verified running together end-to-end (8 services + Redis + a 3-broker Kafka cluster,
+all live). Docker Desktop is now installed and working (WSL2 had to be installed
+manually after the Store-based `wsl --install` path repeatedly failed — see the note in
+§3 if you hit the same thing). Phase 3 was originally built ahead of Phase 2 while
+Docker wasn't available yet; Phase 2 (cart-service) followed once Redis was available;
+Phase 4 (pricing-service) is pure computation with no persistence, so it had no infra
+dependency at all. **Phase 5 closed out Phase 0's one remaining piece, Kafka** — a
+3-broker KRaft cluster in `docker-compose.yml`, brought up specifically because
+order-service's checkout Saga needed it: a transactional outbox publishes
+`order-events` (partitioned by `customerId`, `acks=all` + idempotent producer), and the
+replication/durability guarantee was proven live by killing a broker mid-produce and
+confirming zero message loss (see
+[docs/adr/0013](docs/adr/0013-kafka-replication-durability.md)).
 
 > **This file is updated after every phase is implemented.** If you're reading this to
 > understand "what currently exists and runs," this section and §3/§4 below are the
@@ -49,10 +54,11 @@ actually needs it (order-service, Phase 5+), not required for anything built so 
                      └──────┬──────┴──────┬──────┴───────┬───────┘
                             ▼             ▼               ▼
                       order-service ──► payment-service ──► shipping-service
-                       (Phase 5, Saga orchestrator)  (Phase 6)      (Phase 7)
+                    ✅ (Phase 5, Saga        (Phase 6)      (Phase 7)
+                       orchestrator, stubbed payment/shipping clients)
                             │
-                      Kafka: order-events / payment-events / shipping-events
-                            │
+                      Kafka (3-broker KRaft, ✅): order-events (more topics as
+                            │                     payment/shipping-service arrive)
                       ┌─────┴──────┐
                       ▼            ▼
             notification-service  batch-service (Spring Batch, event-triggered)
@@ -88,16 +94,16 @@ needs to know which service owns which path.
   [docs/adr/0001-maven-multi-module-build.md](docs/adr/0001-maven-multi-module-build.md).
 - **PostgreSQL**, not MySQL — chosen for closer-to-real isolation-level/locking
   semantics needed by the concurrency exercises in Phase 3 and the transactional
-  outbox pattern in Phase 5.
+  outbox pattern in Phase 5 (order-service's `outbox_event` table).
 - **Postgres runs on your native local install**, not in Docker — deliberately, because
   the native instance was already set up and populated via `scripts.md` before Docker
   Compose's Postgres service was introduced. `docker-compose.yml` currently defines no
   services (`services: {}`) as a result. See
   [docs/adr/0003-postgres-native-install-for-local-dev.md](docs/adr/0003-postgres-native-install-for-local-dev.md).
 - **Docker Desktop is installed and working** on this machine (needed WSL2, which had
-  to be installed manually — see §3). Redis runs via `docker-compose.yml`
-  (`docker compose up -d redis`) for cart-service. Kafka isn't in `docker-compose.yml`
-  yet — added when order-service (Phase 5+) actually needs it.
+  to be installed manually — see §3). Redis and a 3-broker Kafka (KRaft mode) cluster
+  both run via `docker-compose.yml` (`docker compose up -d redis kafka-1 kafka-2
+  kafka-3`) — Redis for cart-service, Kafka for order-service's transactional outbox.
 - **One database per service**, one shared admin login (`shopsphere_admin`) — true
   microservice data isolation rather than one shared schema.
 - **Credentials never live in committed files.** They're in a git-ignored `.env` — see
@@ -143,8 +149,43 @@ needs to know which service owns which path.
   — explicit routes with `StripPrefix` filters for a clean public path
   (`/api/catalog/**`) haven't been added yet. Not a Phase 1 concept-checklist item, just
   known follow-up; don't assume it's done.
-- **Kafka is still not part of this repo's runnable stack** — `docker-compose.yml` only
-  has Redis so far; Kafka gets added when order-service (Phase 5+) actually needs it.
+- **Kafka is a 3-broker KRaft cluster (no ZooKeeper), `apache/kafka:3.7.0`** — not
+  `bitnami/kafka`, which no longer resolves. No persistent volumes (a deliberate local-dev
+  tradeoff — a `docker compose down` loses topic data, `docker compose stop`/`start`
+  doesn't). Replication factor 3 / `min.insync.replicas=2` on `order-events` was proven
+  live: 60 messages produced with a broker killed mid-stream, zero producer errors,
+  60/60 consumed after leader failover. See
+  [docs/adr/0013](docs/adr/0013-kafka-replication-durability.md).
+- **`demo_orders`/`demo_order_items` in catalog_db and the `/api/demo/orders/**`
+  endpoint remain a throwaway N+1-exercise harness, unrelated to order-service's real
+  `orders` table in its own `order_db`** — see the package-info in `catalog-service`'s
+  `orderdemo` package.
+- **order-service's checkout Saga is orchestrated code, not a saga framework** —
+  `OrderSagaOrchestrator.checkout` calls pricing-service, inventory-service, and
+  stubbed payment/shipping clients in sequence, persisting each state transition as its
+  own short local transaction, and compensates (releases reserved inventory, in
+  reverse order) on any failure past the point the order row exists. See
+  [docs/adr/0014](docs/adr/0014-saga-orchestration.md).
+- **Payment and shipping are in-process stubs, not real services** — out of scope for
+  Phase 5, whose exercise is the Saga/outbox/Kafka mechanics. `PaymentClient` declines
+  deterministically at or above `100000.00` (a sentinel, not a flaky random failure) so
+  the compensation path has a real, reproducible test; shipping always succeeds.
+- **The checkout endpoint runs through a bounded `ThreadPoolExecutor`
+  (`CallerRunsPolicy`)**, not directly on the request thread — a burst of concurrent
+  checkouts beyond the pool + queue capacity runs the excess request's Saga
+  synchronously on the calling (Tomcat) thread instead of failing fast, throttling load
+  against inventory-service/pricing-service. See
+  [docs/adr/0016](docs/adr/0016-checkout-executor-policy.md).
+- **Every completed order — expedited or not — lands in a `FulfillmentDispatchQueue`**,
+  a `PriorityBlockingQueue` that always surfaces expedited orders before standard ones
+  (FIFO within each tier). In-memory only; a service restart loses whatever's queued.
+  See [docs/adr/0017](docs/adr/0017-fulfillment-dispatch-priority-queue.md).
+- **`OrderController.getById` must use `OrderRepository.findWithItemsById`
+  (`@EntityGraph`), never the inherited `findById`** — the same `open-in-view: false` +
+  lazy-collection trap ADR 0007 first hit in catalog-service reappeared here: a plain
+  `findById` followed by touching `order.getItems()` outside a transaction throws
+  `LazyInitializationException`. Caught live while verifying Phase 5 against the real
+  running stack, not by a test alone — fixed the same way, with the same technique.
 - **If `wsl --install` fails with a generic "Catastrophic failure"**: on this machine
   that meant the Microsoft Store / app-package pipeline `wsl --install` depends on was
   broken, not the underlying Windows features. Fix: enable the two required features
@@ -219,8 +260,8 @@ needs to know which service owns which path.
 - Maven 3.9+ — `mvn -version`
 - PostgreSQL installed natively, with the ShopSphere role/databases created — follow
   [scripts.md](scripts.md) if you haven't already (§1 DDL, then §2 to verify)
-- Docker Desktop (with WSL2) — needed for Redis (cart-service). See §3 if
-  `wsl --install` fails with "Catastrophic failure."
+- Docker Desktop (with WSL2) — needed for Redis (cart-service) and the 3-broker Kafka
+  cluster (order-service). See §3 if `wsl --install` fails with "Catastrophic failure."
 
 ### One-time setup
 1. Clone/open this repo.
@@ -237,7 +278,8 @@ needs to know which service owns which path.
 
    This should complete without errors and produce a runnable jar under
    `<module>/target/` for each of `config-server`, `discovery-server`, `api-gateway`,
-   `catalog-service`, `inventory-service`, `cart-service`, `pricing-service`.
+   `catalog-service`, `inventory-service`, `cart-service`, `pricing-service`,
+   `order-service`.
 
    To run catalog-service's or inventory-service's tests (both hit the real native
    Postgres install, no mocks/Testcontainers — see `scripts.md`), the Postgres env
@@ -253,6 +295,11 @@ needs to know which service owns which path.
 
    pricing-service needs neither — it's pure computation, `mvn -pl pricing-service
    test` works standalone with no other infra running.
+
+   order-service's tests need both the Postgres env vars *and* the Kafka cluster up
+   (its Saga tests hit real Postgres; its partitioning test produces/consumes against
+   the real 3-broker cluster): `docker compose up -d kafka-1 kafka-2 kafka-3 && set -a
+   && source .env && set +a && mvn -pl order-service test`.
 
 ---
 
@@ -327,8 +374,21 @@ java -jar target/pricing-service-0.1.0-SNAPSHOT.jar
 ```
 Verify: `curl http://localhost:8085/actuator/health` → `{"status":"UP"}`.
 
-To stop everything, `Ctrl+C` each terminal (or `pkill -f <jar-name>`). Redis is fine to
-leave running (`docker compose down` to stop it if you want to).
+```
+# 8. Kafka (3-broker KRaft cluster), then order-service — new terminal, from repo root.
+# Same Postgres env-var requirement as catalog-service/inventory-service (§3).
+docker compose up -d kafka-1 kafka-2 kafka-3
+cd order-service
+set -a && source ../.env && set +a && java -jar target/order-service-0.1.0-SNAPSHOT.jar
+```
+Verify: `curl http://localhost:8086/actuator/health` → `{"status":"UP"}`. Flyway runs
+`V1__init_order_schema.sql` on first start, creating `orders`/`order_items`/
+`order_audit_log`/`outbox_event` in `order_db`. Give the brokers a few seconds to elect
+KRaft controllers before starting order-service if this is a cold `docker compose up`.
+
+To stop everything, `Ctrl+C` each terminal (or `pkill -f <jar-name>`). Redis and Kafka
+are fine to leave running (`docker compose down` to stop them if you want to — note
+Kafka has no persistent volumes, so `down` loses topic data, `stop`/`start` doesn't).
 
 ### Try the full request path
 
@@ -395,32 +455,57 @@ Try swapping `discountType` for `FLAT_AMOUNT` (with a `discountValue`), `BOGO` (
 decorator stacking, the two broken-alternative claims in the ADR) with:
 `mvn -pl pricing-service test` — no other services or infra required.
 
+Order (the checkout Saga — needs a SKU already registered in inventory-service, e.g.
+via the inventory `curl` above):
+```
+curl -X POST http://localhost:8086/api/orders/checkout -H "Content-Type: application/json" -d '{
+  "customerId": "customer-1",
+  "items": [{"sku": "SKU-DEMO-1", "unitPrice": 19.99, "quantity": 2}],
+  "discountType": "NONE", "discountValue": null, "addOns": [], "expedited": true
+}'
+curl http://localhost:8086/api/orders/1   # substitute the orderId the checkout call returned
+```
+To see the compensation path instead of the happy path, set `unitPrice` to `100000.00`
+or higher — `PaymentClient`'s deterministic decline sentinel — and the response is a
+422 with the Saga's failure reason; re-checking the SKU's inventory afterward shows the
+reservation was released, not left dangling. Same pattern as every other service: the
+Saga's actual correctness claims (reverse-order compensation, exactly-one-partition
+delivery per customer, the bounded executor's `CallerRunsPolicy`, priority-queue
+ordering) are proven with real assertions, not by curling it — see
+`OrderSagaOrchestratorTest`, `OrderEventPartitioningTest`,
+`CheckoutExecutorPolicyTest`, and `FulfillmentDispatchQueueTest`. Run them with:
+`docker compose up -d kafka-1 kafka-2 kafka-3 && set -a && source .env && set +a && mvn
+-pl order-service test`.
+
 ### API documentation (Swagger / OpenAPI)
 
-catalog-service, inventory-service, cart-service, and pricing-service each serve a
-generated OpenAPI 3 spec — nothing hand-maintained separately; it's built from the
-`@Tag`/`@Operation`/`@Schema` annotations on the controllers/DTOs, so it can't drift
-out of sync with the actual code the way a hand-written spec can.
+catalog-service, inventory-service, cart-service, pricing-service, and order-service
+each serve a generated OpenAPI 3 spec — nothing hand-maintained separately; it's built
+from the `@Tag`/`@Operation`/`@Schema` annotations on the controllers/DTOs, so it can't
+drift out of sync with the actual code the way a hand-written spec can.
 
 - Catalog Swagger UI: http://localhost:8082/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Inventory Swagger UI: http://localhost:8084/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Cart Swagger UI: http://localhost:8083/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Pricing Swagger UI: http://localhost:8085/swagger-ui/index.html (spec: `/v3/api-docs`)
+- Order Swagger UI: http://localhost:8086/swagger-ui/index.html (spec: `/v3/api-docs`)
 
 ### Postman collection
 
 [postman/ShopSphere.postman_collection.json](postman/ShopSphere.postman_collection.json)
 (+ [postman/ShopSphere.postman_environment.json](postman/ShopSphere.postman_environment.json))
-covers every HTTP scenario all four domain services currently support — infra health
+covers every HTTP scenario all five domain services currently support — infra health
 checks, product create (success/duplicate-409/validation-400), search with each
 filter, keyset pagination across two pages (chained via a captured `nextCursor`),
 get-by-sku (found/404), the demo-order endpoint (seeded/404), inventory
 create/get/decrement (success/insufficient-stock-409/not-found-404/validation-400),
 cart add/get/remove/clear (merge semantics, validation-400), pricing quotes across
-every discount type plus stacked add-ons (validation-400), and requests routed through
-the gateway's discovery-locator for all four services. Every request has real
-`pm.test` assertions, not just a saved call — import both files into Postman, or run
-headlessly with [Newman](https://github.com/postmanlabs/newman):
+every discount type plus stacked add-ons (validation-400), the checkout Saga (success
+through to a completed order, both compensation paths — payment decline and unknown
+SKU — each verifying inventory was actually released back, plus validation-400), and
+requests routed through the gateway's discovery-locator for all five services. Every
+request has real `pm.test` assertions, not just a saved call — import both files into
+Postman, or run headlessly with [Newman](https://github.com/postmanlabs/newman):
 
 ```
 npx newman run postman/ShopSphere.postman_collection.json -e postman/ShopSphere.postman_environment.json
@@ -428,14 +513,16 @@ npx newman run postman/ShopSphere.postman_collection.json -e postman/ShopSphere.
 
 Run folders top-to-bottom (or use the Collection Runner) — a few requests chain
 variables from the one before (`testSku`, `productCursor`, `testInventorySku`,
-`testCartId`). All seven services (plus Redis) must be running first (§5) — give
-Eureka a moment after starting the last service before running the collection; hitting
-it immediately after a service reports healthy can catch registration/route-table
-propagation still in flight (harmless, just re-run). The whole collection (46
-requests, 77 assertions) has been run against this exact stack and passes cleanly.
+`testCartId`, `testOrderSku1`/`testOrderSku2`, `checkoutOrderId`). All eight services
+(plus Redis and the 3-broker Kafka cluster) must be running first (§5) — give Eureka a
+moment after starting the last service before running the collection; hitting it
+immediately after a service reports healthy can catch registration/route-table
+propagation still in flight (harmless, just re-run). The whole collection (58
+requests, 89 assertions) has been run against this exact stack and passes cleanly.
 (Every service's actual *concurrency* correctness isn't and can't be meaningfully
 tested via Postman's single-threaded requests — that's what the respective
-`*ConcurrencyTest`/`*ThroughputTest` classes are for, see above.)
+`*ConcurrencyTest`/`*ThroughputTest`/`OrderSagaOrchestratorTest`-family classes are
+for, see above.)
 
 ---
 
@@ -462,5 +549,10 @@ tested via Postman's single-threaded requests — that's what the respective
   [0008 (missing config-client dependency)](docs/adr/0008-config-client-dependency-gap.md),
   [0009 (inventory concurrency control)](docs/adr/0009-inventory-concurrency-control.md),
   [0010 (SKU admission gate)](docs/adr/0010-sku-admission-gate.md),
-  [0011 (cart ConcurrentHashMap choice)](docs/adr/0011-cart-concurrent-map-choice.md), and
-  [0012 (Strategy vs Decorator)](docs/adr/0012-strategy-vs-decorator.md)
+  [0011 (cart ConcurrentHashMap choice)](docs/adr/0011-cart-concurrent-map-choice.md),
+  [0012 (Strategy vs Decorator)](docs/adr/0012-strategy-vs-decorator.md),
+  [0013 (Kafka replication/durability)](docs/adr/0013-kafka-replication-durability.md),
+  [0014 (Saga orchestration)](docs/adr/0014-saga-orchestration.md),
+  [0015 (transactional outbox + producer config)](docs/adr/0015-transactional-outbox-and-producer-config.md),
+  [0016 (checkout executor policy)](docs/adr/0016-checkout-executor-policy.md), and
+  [0017 (fulfillment dispatch PriorityQueue)](docs/adr/0017-fulfillment-dispatch-priority-queue.md)

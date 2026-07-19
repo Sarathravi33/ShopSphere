@@ -3,6 +3,7 @@ package com.shopsphere.inventoryservice.inventory;
 import com.shopsphere.inventoryservice.inventory.dto.DecrementRequest;
 import com.shopsphere.inventoryservice.inventory.dto.InventoryCreateRequest;
 import com.shopsphere.inventoryservice.inventory.dto.InventoryItemResponse;
+import com.shopsphere.inventoryservice.inventory.dto.ReleaseRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
@@ -123,6 +124,24 @@ public class InventoryController {
             Thread.currentThread().interrupt();
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Interrupted while waiting for sku " + sku);
         }
+    }
+
+    /**
+     * Releases previously-reserved stock back to available — the Saga compensation
+     * counterpart to {@link #decrement}, called by order-service when a later step in
+     * the checkout saga fails after inventory was already reserved.
+     *
+     * @throws ResponseStatusException 404 if no stock count exists for this SKU
+     */
+    @PostMapping("/{sku}/release")
+    @Operation(summary = "Release previously-reserved stock (Saga compensation)", description = "Compensating action for a prior decrement — see docs/adr/0014 (Saga orchestration).")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Released; response has the new available quantity"),
+            @ApiResponse(responseCode = "404", description = "No stock count for this SKU")
+    })
+    public InventoryItemResponse release(@PathVariable String sku, @Valid @RequestBody ReleaseRequest request) {
+        int remaining = inventoryService.increment(sku, request.quantity());
+        return new InventoryItemResponse(sku, remaining);
     }
 
     private boolean existsAlready(String sku) {

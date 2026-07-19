@@ -15,12 +15,12 @@ value. Add it to every new service's `pom.xml` from the start, not as an afterth
 
 ## Phase 0 — Foundation
 
-**Status: mostly complete.** `config-server`, `discovery-server`, and `api-gateway`
-already exist, build, and were verified running end-to-end. What's left is the Kafka
-3-broker cluster + Redis, which were deferred because Docker wasn't installed yet on
-this machine. If Docker Desktop is now available, use the prompt below to finish Phase
-0. If it isn't yet, skip straight to Phase 1 (catalog-service only needs Postgres, which
-is already set up) and come back to this once Docker is ready.
+**Status: complete.** `config-server`, `discovery-server`, and `api-gateway` exist,
+build, and were verified running end-to-end. Redis was added in Phase 2 (cart-service);
+the Kafka 3-broker cluster — the one piece originally deferred here — was built as part
+of Phase 5, once order-service actually needed it (see that phase's section below and
+`docs/adr/0013-kafka-replication-durability.md`). The prompt below is kept for
+reference/history; there's nothing left to run it for.
 
 ```
 Read implementation_plan.md and concepts.md at the repo root — this is the ShopSphere
@@ -212,6 +212,21 @@ in the ADR, not just prose.
 ```
 
 ## Phase 5 — Order Service
+
+**Status: complete.** Built, 10/10 tests passing, verified live end-to-end against the
+full stack including a real 3-broker Kafka cluster — a real checkout completed through
+every Saga step with its outbox event genuinely consumed off `order-events`, and a real
+payment-decline compensation confirmed by re-reading inventory before/after. Every
+bullet below has the test this phase's bar demanded: `OrderSagaOrchestratorTest`
+(happy path, payment-decline compensation, partial-reservation-failure compensation —
+each proving reverse-order release), `OrderAuditServiceTest` (REQUIRES_NEW survives a
+forced rollback), `OrderEventPartitioningTest` (same-customer events land on the same
+partition, against the real cluster), `CheckoutExecutorPolicyTest` (deterministic,
+latch-based proof of bounded-saturation → `CallerRunsPolicy`, not a timing-based load
+test), and `FulfillmentDispatchQueueTest` (priority ordering plus concurrent-producer
+safety). See `implementation_plan.md`'s Phase 5 section and `docs/adr/0014` through
+`0017` for what actually shipped. The prompt below is kept as the historical record of
+what was asked for.
 
 ```
 Read implementation_plan.md §3 Phase 5 — ShopSphere learning project. This is the

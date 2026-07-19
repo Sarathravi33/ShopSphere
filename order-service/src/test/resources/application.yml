@@ -1,0 +1,41 @@
+# Self-contained test config (no config-server dependency) — same pattern as every
+# other service's test resources. Points at the native Postgres order_db;
+# POSTGRES_ADMIN_PASSWORD must be set in the environment, no default.
+spring:
+  cloud:
+    config:
+      enabled: false
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_ORDER:order_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    password: ${POSTGRES_ADMIN_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
+    producer:
+      # Same durability settings as config-server's order-service.yml — the
+      # partitioning test exercises the real producer config, not a relaxed one.
+      acks: all
+      properties:
+        enable.idempotence: true
+        retries: 5
+        retry.backoff.ms: 500
+        max.in.flight.requests.per.connection: 5
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+order:
+  kafka:
+    order-events-topic: order-events
+  outbox:
+    # Effectively disabled for tests — long enough that OutboxPoller's @Scheduled
+    # method never fires during a test's lifetime, so tests control exactly when
+    # outbox rows get published instead of racing a background poll.
+    poll-interval-ms: 3600000
+
+eureka:
+  client:
+    enabled: false
