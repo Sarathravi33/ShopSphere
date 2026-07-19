@@ -1,0 +1,8 @@
+# pricing-service is a pure computation service — no datasource, no Flyway, nothing to
+# configure beyond what application.yml (self-contained: port + config-server import)
+# already has. This file exists for consistency with every other service having a
+# config-repo entry, and as the natural place to add config later if pricing rules
+# ever become externally configurable.
+logging:
+  level:
+    com.shopsphere.pricingservice: debug

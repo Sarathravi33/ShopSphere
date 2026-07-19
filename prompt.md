@@ -185,6 +185,12 @@ phase, per the plan.
 
 ## Phase 4 — Pricing Service
 
+**Status: complete.** 22/22 tests passing, verified live. Pure computation, no
+persistence at all — the only phase so far with zero infra dependency. See
+`implementation_plan.md`'s Phase 4 section and `docs/adr/0012` for what actually
+shipped, including real code sketches of both broken alternatives. The prompt below is
+kept as the historical record of what was asked for.
+
 ```
 Read implementation_plan.md §3 Phase 4 — ShopSphere learning project. Implement Phase 4
 (pricing-service) only; prior phases already exist.
@@ -196,7 +202,8 @@ Build pricing-service:
   ExtendedWarrantyDecorator, InsuranceDecorator — each independently stackable around a
   base price, verified by a test that stacks 2+ decorators and checks the combined price.
 
-Write docs/adr/0005-strategy-vs-decorator.md that doesn't just define the two patterns
+Write docs/adr/<next-free-number>-strategy-vs-decorator.md (check docs/adr/ for the
+next free number) that doesn't just define the two patterns
 but shows the concrete failure mode of swapping them here: what breaks if add-ons were
 modeled as a Strategy (can only pick one at a time — can't combine gift-wrap + warranty)
 and what breaks if discounts were modeled as Decorators (order-dependent stacking of

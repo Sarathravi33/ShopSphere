@@ -162,11 +162,20 @@ Postgres, plus gateway discovery-locator routing confirmed.
 **Also extended per the now-standing convention:** detailed Javadoc, springdoc-openapi (Swagger UI + spec), and a new Postman folder (create/get/decrement across all its success and failure scenarios, plus a gateway-routed check) — run against the live 5-service stack with Newman: 29 requests, 47 assertions, 0 failures.
 
 ### Phase 4 — Pricing Service (`pricing-service`)
+**Status: complete.** 22/22 tests passing, verified running live end-to-end — every
+discount type, stacked add-ons, and both validation failures exercised over real HTTP.
+Pure computation, no persistence (Postgres or Redis) at all — the only phase so far
+with no infra dependency, so its tests run standalone with no other services up.
+
 **Concepts:** Behavioral Patterns (*Strategy*), Structural Patterns (*Decorator*), Design Decisions (*Strategy vs Decorator*).
 **Concrete work:**
 - `DiscountStrategy` interface with `PercentageDiscountStrategy`, `FlatAmountDiscountStrategy`, `BogoDiscountStrategy` — one algorithm selected per cart at checkout time.
 - `PriceComponent` decorator chain for line-item add-ons — `GiftWrapDecorator`, `ExtendedWarrantyDecorator`, `InsuranceDecorator` — each wraps and adds to the base price independently and stackably.
 - ADR: *Strategy vs Decorator* — Strategy picks **one** interchangeable algorithm (discount rule), Decorator **stacks** independent add-on behaviors (0..N wrappers) around a stable interface; show what breaks if you modeled add-ons as a Strategy (can't combine two at once) or discounts as Decorators (order-dependent stacking of mutually exclusive rules gets weird fast).
+
+**What actually shipped, concretely:** `PricingService.quote` resolves exactly one `DiscountStrategy` from the request's `discountType` (a request-time Strategy selection — different in kind from catalog-service's deployment-time `@ConditionalOnProperty` toggle, worth contrasting) and folds any selected add-ons into a `PriceComponent` decorator chain around the discounted subtotal. `DiscountStrategyTest` covers all four strategies including edge cases (BOGO's odd-quantity and single-unit cases, flat-amount capped at the subtotal). `PriceComponentDecoratorTest` proves stacking all three add-ons sums correctly and that wrap order doesn't change the total for these additive fees. `docs/adr/0012` includes real compiling-but-wrong code sketches of both broken alternatives (add-ons as Strategy, discounts as Decorator) rather than just describing them in prose, per the plan's requirement.
+
+**Also extended per the now-standing convention:** detailed Javadoc, springdoc-openapi (Swagger UI + spec), and a new Postman folder (all four discount types, stacked add-ons, both validation failures) — the full collection across all four domain services now runs 46 requests / 77 assertions against the live 7-service stack with Newman, 0 failures.
 
 ### Phase 5 — Order Service (`order-service`) — the centerpiece
 **Concepts:** Distributed Transactions (*Saga Pattern*, *Compensating Transactions*), Transactions (*Propagation REQUIRED/REQUIRES_NEW*), Data Consistency (*DB + Messaging Atomicity*), Producer Architecture (*Acks & Durability*), Event Driven Systems (*Ordering & Partitioning*), Thread Pools (*ExecutorService*, *Rejection Policies*), Data Structures (*Choosing the Right DS* — priority queue).
@@ -237,11 +246,11 @@ docker-compose.yml              ✅ currently `services: {}` — Kafka + Redis o
 .env / .env.example / .gitignore ✅
 db/init/01-create-databases.sql ✅ dormant — leftover from the superseded Dockerized-Postgres approach
 docs/
-  adr/                           ✅ 0001-0011 so far (Maven, config-server profile,
+  adr/                           ✅ 0001-0012 so far (Maven, config-server profile,
                                     native Postgres, Eureka self-preservation, Flyway,
                                     keyset pagination, N+1 fix, config-client gap,
                                     inventory concurrency control, SKU admission gate,
-                                    cart ConcurrentHashMap choice)
+                                    cart ConcurrentHashMap choice, Strategy vs Decorator)
   system-design.md                    Phase 11
   engineering-practices/debugging-playbook.md   Phase 11
   runbooks/incident-kafka-consumer-lag.md       Phase 11
@@ -251,7 +260,7 @@ api-gateway/                    ✅ Phase 0
 catalog-service/                ✅ Phase 1
 cart-service/                   ✅ Phase 2 — built after inventory-service, once Docker/Redis were ready
 inventory-service/              ✅ Phase 3 — built ahead of Phase 2, needs only Postgres
-pricing-service/                      Phase 4
+pricing-service/                ✅ Phase 4 — pure computation, no persistence at all
 order-service/                        Phase 5
 payment-service/                      Phase 6
 shipping-service/                     Phase 7

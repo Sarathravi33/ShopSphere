@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "8f2b6e3a-1c4d-4a9e-9f7b-shopsphere0001",
     "name": "ShopSphere",
-    "description": "ShopSphere Phase 0/1/2/3 API scenarios: infra health checks, catalog-service product search/create/lookup (with real assertions, not just requests), keyset pagination chaining, the N+1-exercise demo-order endpoint, inventory-service's concurrency-safe decrement (plus its insufficient-stock/not-found/admission-gate edge cases), and cart-service's add/get/remove/clear (merge semantics, validation). Run folders top-to-bottom with the Collection Runner so chained variables (testSku, productCursor, testCartId) carry over correctly. Prerequisite: config-server, discovery-server, api-gateway, catalog-service, inventory-service, and cart-service all running (plus the Redis container for cart-service) — see README.md.",
+    "description": "ShopSphere Phase 0/1/2/3/4 API scenarios: infra health checks, catalog-service product search/create/lookup (with real assertions, not just requests), keyset pagination chaining, the N+1-exercise demo-order endpoint, inventory-service's concurrency-safe decrement (plus its insufficient-stock/not-found/admission-gate edge cases), cart-service's add/get/remove/clear (merge semantics, validation), and pricing-service's quote endpoint (each discount type, stacked add-ons, validation). Run folders top-to-bottom with the Collection Runner so chained variables (testSku, productCursor, testCartId) carry over correctly. Prerequisite: config-server, discovery-server, api-gateway, catalog-service, inventory-service, cart-service, and pricing-service all running (plus the Redis container for cart-service) — see README.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -12,6 +12,7 @@
     { "key": "catalogServiceUrl", "value": "http://localhost:8082", "type": "string" },
     { "key": "inventoryServiceUrl", "value": "http://localhost:8084", "type": "string" },
     { "key": "cartServiceUrl", "value": "http://localhost:8083", "type": "string" },
+    { "key": "pricingServiceUrl", "value": "http://localhost:8085", "type": "string" },
     { "key": "testSku", "value": "", "type": "string" },
     { "key": "createdProductId", "value": "", "type": "string" },
     { "key": "productCursor", "value": "", "type": "string" },
@@ -72,7 +73,7 @@
           }]
         },
         {
-          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, and CART-SERVICE",
+          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, and PRICING-SERVICE",
           "request": {
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
@@ -90,6 +91,9 @@
               "});",
               "pm.test('CART-SERVICE is registered', () => {",
               "    pm.expect(pm.response.text()).to.include('CART-SERVICE');",
+              "});",
+              "pm.test('PRICING-SERVICE is registered', () => {",
+              "    pm.expect(pm.response.text()).to.include('PRICING-SERVICE');",
               "});"
             ]}
           }]
@@ -130,6 +134,21 @@
             "method": "GET",
             "header": [],
             "url": { "raw": "{{cartServiceUrl}}/actuator/health", "host": ["{{cartServiceUrl}}"], "path": ["actuator", "health"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Pricing Service - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{pricingServiceUrl}}/actuator/health", "host": ["{{pricingServiceUrl}}"], "path": ["actuator", "health"] }
           },
           "event": [{
             "listen": "test",
@@ -783,6 +802,160 @@
             "listen": "test",
             "script": { "type": "text/javascript", "exec": [
               "pm.test('Status code is 200 via gateway routing', () => pm.response.to.have.status(200));"
+            ]}
+          }]
+        },
+        {
+          "name": "Gateway -> pricing-service - Quote (discovery-locator routing)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lineItems\": [{\"productId\": \"SKU-1\", \"unitPrice\": 10.00, \"quantity\": 1}],\n  \"discountType\": \"NONE\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{gatewayUrl}}/pricing-service/api/pricing/quote", "host": ["{{gatewayUrl}}"], "path": ["pricing-service", "api", "pricing", "quote"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200 via gateway routing', () => pm.response.to.have.status(200));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "8. Pricing - Quote (Strategy + Decorator)",
+      "description": "Phase 4: exactly one discount Strategy per quote, plus a stack of add-on Decorators. Pure computation, no persistence, no chained state between requests here.",
+      "item": [
+        {
+          "name": "Quote - Percentage Discount + Gift Wrap",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lineItems\": [{\"productId\": \"SKU-1\", \"unitPrice\": 20.00, \"quantity\": 2}],\n  \"discountType\": \"PERCENTAGE\",\n  \"discountValue\": 10,\n  \"addOns\": [\"GIFT_WRAP\"]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{pricingServiceUrl}}/api/pricing/quote", "host": ["{{pricingServiceUrl}}"], "path": ["api", "pricing", "quote"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('subtotal 40.00, discount 4.00, total 39.99 (36.00 + 3.99 gift wrap)', () => {",
+              "    pm.expect(json.subtotal).to.eql(40.00);",
+              "    pm.expect(json.discount).to.eql(4.00);",
+              "    pm.expect(json.total).to.eql(39.99);",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Quote - Flat Amount Discount",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lineItems\": [{\"productId\": \"SKU-1\", \"unitPrice\": 20.00, \"quantity\": 2}],\n  \"discountType\": \"FLAT_AMOUNT\",\n  \"discountValue\": 5\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{pricingServiceUrl}}/api/pricing/quote", "host": ["{{pricingServiceUrl}}"], "path": ["api", "pricing", "quote"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('total is 35.00 (40.00 - 5.00)', () => {",
+              "    pm.expect(pm.response.json().total).to.eql(35.00);",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Quote - BOGO Discount",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lineItems\": [{\"productId\": \"SKU-1\", \"unitPrice\": 20.00, \"quantity\": 4}],\n  \"discountType\": \"BOGO\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{pricingServiceUrl}}/api/pricing/quote", "host": ["{{pricingServiceUrl}}"], "path": ["api", "pricing", "quote"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('2 of 4 units free: discount 40.00, total 40.00', () => {",
+              "    pm.expect(json.discount).to.eql(40.00);",
+              "    pm.expect(json.total).to.eql(40.00);",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Quote - All Three Add-Ons, No Discount",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lineItems\": [{\"productId\": \"SKU-1\", \"unitPrice\": 20.00, \"quantity\": 2}],\n  \"discountType\": \"NONE\",\n  \"addOns\": [\"GIFT_WRAP\", \"EXTENDED_WARRANTY\", \"INSURANCE\"]\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{pricingServiceUrl}}/api/pricing/quote", "host": ["{{pricingServiceUrl}}"], "path": ["api", "pricing", "quote"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('all 3 add-ons stacked: total 58.97 (40.00 + 3.99 + 9.99 + 4.99)', () => {",
+              "    pm.expect(json.addOns.length).to.eql(3);",
+              "    pm.expect(json.total).to.eql(58.97);",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Quote - Missing discountValue for PERCENTAGE (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"lineItems\": [{\"productId\": \"SKU-1\", \"unitPrice\": 20.00, \"quantity\": 1}],\n  \"discountType\": \"PERCENTAGE\"\n}",
+              "options": { "raw": { "language": "json" } }
+            },
+            "url": { "raw": "{{pricingServiceUrl}}/api/pricing/quote", "host": ["{{pricingServiceUrl}}"], "path": ["api", "pricing", "quote"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 400 (discountValue required)', () => pm.response.to.have.status(400));"
+            ]}
+          }]
+        },
+        {
+          "name": "Quote - Empty Line Items (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"lineItems\": [],\n  \"discountType\": \"NONE\"\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{pricingServiceUrl}}/api/pricing/quote", "host": ["{{pricingServiceUrl}}"], "path": ["api", "pricing", "quote"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 400 (empty lineItems rejected)', () => pm.response.to.have.status(400));"
             ]}
           }]
         }

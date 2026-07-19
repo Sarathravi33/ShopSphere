@@ -6,16 +6,18 @@ concurrency / batch concept, rather than a toy demo. The full concept-to-service
 lives in [implementation_plan.md](implementation_plan.md); this file covers the
 platform itself — what it is, how it's wired, and how to run it.
 
-**Status: Phase 0 (Foundation) mostly complete; Phases 1-3 (catalog-service,
-cart-service, inventory-service) complete.** `config-server`, `discovery-server`,
-`api-gateway`, `catalog-service`, `inventory-service`, and `cart-service` exist, build,
-and have been verified running together end-to-end (6 services + Redis, all live). Docker
-Desktop is now installed and working (WSL2 had to be installed manually after the Store-based
-`wsl --install` path repeatedly failed — see the note in §3 if you hit the same thing).
-Phase 3 was originally built ahead of Phase 2 while Docker wasn't available yet; Phase 2
-(cart-service) followed once Redis was available. **Kafka (3-broker) is still the one
-remaining Phase 0 piece** — deferred until a later phase actually needs it
-(order-service, Phase 5+), not required for anything built so far.
+**Status: Phase 0 (Foundation) mostly complete; Phases 1-4 (catalog-service,
+cart-service, inventory-service, pricing-service) complete.** `config-server`,
+`discovery-server`, `api-gateway`, `catalog-service`, `inventory-service`,
+`cart-service`, and `pricing-service` exist, build, and have been verified running
+together end-to-end (7 services + Redis, all live). Docker Desktop is now installed
+and working (WSL2 had to be installed manually after the Store-based `wsl --install`
+path repeatedly failed — see the note in §3 if you hit the same thing). Phase 3 was
+originally built ahead of Phase 2 while Docker wasn't available yet; Phase 2
+(cart-service) followed once Redis was available; Phase 4 (pricing-service) is pure
+computation with no persistence, so it had no infra dependency at all. **Kafka
+(3-broker) is still the one remaining Phase 0 piece** — deferred until a later phase
+actually needs it (order-service, Phase 5+), not required for anything built so far.
 
 > **This file is updated after every phase is implemented.** If you're reading this to
 > understand "what currently exists and runs," this section and §3/§4 below are the
@@ -42,7 +44,7 @@ remaining Phase 0 piece** — deferred until a later phase actually needs it
                      ┌─────────────┼─────────────┬───────────────┐
                      ▼             ▼             ▼               ▼
              catalog-service  cart-service  pricing-service  inventory-service
-               ✅ (Phase 1)   ✅ (Phase 2)      (Phase 4)        ✅ (Phase 3)
+               ✅ (Phase 1)   ✅ (Phase 2)   ✅ (Phase 4)        ✅ (Phase 3)
                      │             │             │               │
                      └──────┬──────┴──────┬──────┴───────┬───────┘
                             ▼             ▼               ▼
@@ -60,7 +62,8 @@ remaining Phase 0 piece** — deferred until a later phase actually needs it
 
 Every box other than config-server/discovery-server/api-gateway is its own deployable
 Spring Boot module with its own Postgres database (except `cart-service`, which uses
-Redis, and `notification-service`, which is stateless). See
+Redis, and `pricing-service`/`notification-service`, which are stateless — pricing is
+pure computation given the inputs in each request, nothing to persist). See
 [implementation_plan.md §2](implementation_plan.md#2-service-map) for the full picture
 and §3 for the phase-by-phase build order.
 
@@ -190,6 +193,22 @@ needs to know which service owns which path.
   for the measured throughput difference (12.3x, against `Collections.synchronizedMap`)
   and concepts.md's "HashMap Internals" section for the bucket-locking mechanics it
   relies on.
+- **pricing-service has no database and no Redis** — it's pure computation given the
+  request's inputs (line items, one discount type, a list of add-ons), so it doesn't
+  need `POSTGRES_ADMIN_PASSWORD` or any other infra env var to run or to test.
+- **pricing-service's discount is resolved per-request, not via `@ConditionalOnProperty`**
+  — unlike catalog-service's search-engine toggle (a deployment-time, fixed choice), a
+  cart's active promotion genuinely varies request to request, so `DiscountStrategy` is
+  instantiated directly in `PricingService` based on the request's `discountType`, the
+  classic (request-time) application of Strategy rather than the conditional-bean
+  (deployment-time) variant already used elsewhere in this project.
+- **`discountValue` is required for `PERCENTAGE`/`FLAT_AMOUNT` and ignored for
+  `NONE`/`BOGO`** — a 400 if it's missing for a type that needs it, validated in
+  `PricingService` rather than via a bean-validation annotation, since it's a
+  cross-field rule (whether the field is required depends on another field's value).
+  See [docs/adr/0012-strategy-vs-decorator.md](docs/adr/0012-strategy-vs-decorator.md)
+  for why discounts are Strategy (exactly one) while add-ons are Decorator (any
+  combination) — including real code sketches of what breaks if you swap them.
 
 ---
 
@@ -218,7 +237,7 @@ needs to know which service owns which path.
 
    This should complete without errors and produce a runnable jar under
    `<module>/target/` for each of `config-server`, `discovery-server`, `api-gateway`,
-   `catalog-service`, `inventory-service`, `cart-service`.
+   `catalog-service`, `inventory-service`, `cart-service`, `pricing-service`.
 
    To run catalog-service's or inventory-service's tests (both hit the real native
    Postgres install, no mocks/Testcontainers — see `scripts.md`), the Postgres env
@@ -231,6 +250,9 @@ needs to know which service owns which path.
 
    cart-service's tests need the Redis container running instead:
    `docker compose up -d redis && mvn -pl cart-service test`.
+
+   pricing-service needs neither — it's pure computation, `mvn -pl pricing-service
+   test` works standalone with no other infra running.
 
 ---
 
@@ -297,6 +319,14 @@ set -a && source ../.env && set +a && java -jar target/cart-service-0.1.0-SNAPSH
 ```
 Verify: `curl http://localhost:8083/actuator/health` → `{"status":"UP"}`.
 
+```
+# 7. Pricing service — new terminal, from repo root. No env vars needed — no database,
+# no Redis, pure computation.
+cd pricing-service
+java -jar target/pricing-service-0.1.0-SNAPSHOT.jar
+```
+Verify: `curl http://localhost:8085/actuator/health` → `{"status":"UP"}`.
+
 To stop everything, `Ctrl+C` each terminal (or `pkill -f <jar-name>`). Redis is fine to
 leave running (`docker compose down` to stop it if you want to).
 
@@ -351,28 +381,44 @@ independent-key load) is proven by `CartConcurrentAddTest` and
 `ConcurrentHashMapVsSynchronizedThroughputTest`, not by curling it by hand. Run with:
 `docker compose up -d redis && mvn -pl cart-service test`.
 
+Pricing:
+```
+curl -X POST http://localhost:8085/api/pricing/quote -H "Content-Type: application/json" -d '{
+  "lineItems": [{"productId": "SKU-DEMO-1", "unitPrice": 20.00, "quantity": 2}],
+  "discountType": "PERCENTAGE", "discountValue": 10,
+  "addOns": ["GIFT_WRAP", "INSURANCE"]
+}'
+```
+Try swapping `discountType` for `FLAT_AMOUNT` (with a `discountValue`), `BOGO` (no
+`discountValue` needed), or `NONE`, and varying `addOns` — any subset of `GIFT_WRAP`,
+`EXTENDED_WARRANTY`, `INSURANCE` composes. Run the full test suite (discount strategies,
+decorator stacking, the two broken-alternative claims in the ADR) with:
+`mvn -pl pricing-service test` — no other services or infra required.
+
 ### API documentation (Swagger / OpenAPI)
 
-catalog-service, inventory-service, and cart-service each serve a generated OpenAPI 3
-spec — nothing hand-maintained separately; it's built from the
+catalog-service, inventory-service, cart-service, and pricing-service each serve a
+generated OpenAPI 3 spec — nothing hand-maintained separately; it's built from the
 `@Tag`/`@Operation`/`@Schema` annotations on the controllers/DTOs, so it can't drift
 out of sync with the actual code the way a hand-written spec can.
 
 - Catalog Swagger UI: http://localhost:8082/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Inventory Swagger UI: http://localhost:8084/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Cart Swagger UI: http://localhost:8083/swagger-ui/index.html (spec: `/v3/api-docs`)
+- Pricing Swagger UI: http://localhost:8085/swagger-ui/index.html (spec: `/v3/api-docs`)
 
 ### Postman collection
 
 [postman/ShopSphere.postman_collection.json](postman/ShopSphere.postman_collection.json)
 (+ [postman/ShopSphere.postman_environment.json](postman/ShopSphere.postman_environment.json))
-covers every HTTP scenario all three domain services currently support — infra health
+covers every HTTP scenario all four domain services currently support — infra health
 checks, product create (success/duplicate-409/validation-400), search with each
 filter, keyset pagination across two pages (chained via a captured `nextCursor`),
 get-by-sku (found/404), the demo-order endpoint (seeded/404), inventory
 create/get/decrement (success/insufficient-stock-409/not-found-404/validation-400),
-cart add/get/remove/clear (merge semantics, validation-400), and requests routed
-through the gateway's discovery-locator for all three services. Every request has real
+cart add/get/remove/clear (merge semantics, validation-400), pricing quotes across
+every discount type plus stacked add-ons (validation-400), and requests routed through
+the gateway's discovery-locator for all four services. Every request has real
 `pm.test` assertions, not just a saved call — import both files into Postman, or run
 headlessly with [Newman](https://github.com/postmanlabs/newman):
 
@@ -382,11 +428,14 @@ npx newman run postman/ShopSphere.postman_collection.json -e postman/ShopSphere.
 
 Run folders top-to-bottom (or use the Collection Runner) — a few requests chain
 variables from the one before (`testSku`, `productCursor`, `testInventorySku`,
-`testCartId`). All six services (plus Redis) must be running first (§5); the whole
-collection (38 requests, 63 assertions) has been run against this exact stack and
-passes cleanly. (Every service's actual *concurrency* correctness isn't and can't be
-meaningfully tested via Postman's single-threaded requests — that's what the
-respective `*ConcurrencyTest`/`*ThroughputTest` classes are for, see above.)
+`testCartId`). All seven services (plus Redis) must be running first (§5) — give
+Eureka a moment after starting the last service before running the collection; hitting
+it immediately after a service reports healthy can catch registration/route-table
+propagation still in flight (harmless, just re-run). The whole collection (46
+requests, 77 assertions) has been run against this exact stack and passes cleanly.
+(Every service's actual *concurrency* correctness isn't and can't be meaningfully
+tested via Postman's single-threaded requests — that's what the respective
+`*ConcurrencyTest`/`*ThroughputTest` classes are for, see above.)
 
 ---
 
@@ -412,5 +461,6 @@ respective `*ConcurrencyTest`/`*ThroughputTest` classes are for, see above.)
   [0007 (N+1 fix)](docs/adr/0007-n-plus-one-fix.md),
   [0008 (missing config-client dependency)](docs/adr/0008-config-client-dependency-gap.md),
   [0009 (inventory concurrency control)](docs/adr/0009-inventory-concurrency-control.md),
-  [0010 (SKU admission gate)](docs/adr/0010-sku-admission-gate.md), and
-  [0011 (cart ConcurrentHashMap choice)](docs/adr/0011-cart-concurrent-map-choice.md)
+  [0010 (SKU admission gate)](docs/adr/0010-sku-admission-gate.md),
+  [0011 (cart ConcurrentHashMap choice)](docs/adr/0011-cart-concurrent-map-choice.md), and
+  [0012 (Strategy vs Decorator)](docs/adr/0012-strategy-vs-decorator.md)
