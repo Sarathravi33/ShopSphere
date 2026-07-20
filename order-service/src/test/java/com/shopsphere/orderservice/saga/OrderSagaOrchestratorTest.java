@@ -2,6 +2,9 @@ package com.shopsphere.orderservice.saga;
 
 import com.shopsphere.orderservice.client.inventory.InsufficientStockException;
 import com.shopsphere.orderservice.client.inventory.InventoryClient;
+import com.shopsphere.orderservice.client.payment.PaymentClient;
+import com.shopsphere.orderservice.client.payment.PaymentGatewayCircuitOpenException;
+import com.shopsphere.orderservice.client.payment.PaymentResult;
 import com.shopsphere.orderservice.client.pricing.DiscountType;
 import com.shopsphere.orderservice.client.pricing.PricingClient;
 import com.shopsphere.orderservice.client.pricing.PricingQuoteResponse;
@@ -74,10 +77,14 @@ class OrderSagaOrchestratorTest {
     @MockBean
     private InventoryClient inventoryClient;
 
+    @MockBean
+    private PaymentClient paymentClient;
+
     @Test
     void happyPathCompletesOrderAndWritesOutboxEvent() {
         when(pricingClient.quote(any())).thenReturn(quoteFor("50.00"));
         when(inventoryClient.decrement(any(), anyInt())).thenReturn(100);
+        when(paymentClient.charge(any(), any())).thenReturn(new PaymentResult(true, "test-txn-1"));
 
         CheckoutRequest request = checkoutRequest("customer-1", false);
         CheckoutResult result = orchestrator.checkout(request);
@@ -110,9 +117,9 @@ class OrderSagaOrchestratorTest {
 
     @Test
     void paymentDeclineCompensatesReservationsInReverseOrderAndCancelsOrder() {
-        // Above PaymentClient.DECLINE_THRESHOLD — the stub's deterministic decline sentinel.
         when(pricingClient.quote(any())).thenReturn(quoteFor("100000.00"));
         when(inventoryClient.decrement(any(), anyInt())).thenReturn(100);
+        when(paymentClient.charge(any(), any())).thenReturn(new PaymentResult(false, null));
 
         CheckoutRequest request = checkoutRequest("customer-2", false);
 
@@ -159,6 +166,26 @@ class OrderSagaOrchestratorTest {
 
         verify(inventoryClient).release("SKU-SAGA-1", 1);
         verify(inventoryClient, never()).release(eq("SKU-SAGA-2"), anyInt());
+    }
+
+    @Test
+    void paymentServiceInfrastructureFailureCompensatesJustLikeADecline() {
+        when(pricingClient.quote(any())).thenReturn(quoteFor("50.00"));
+        when(inventoryClient.decrement(any(), anyInt())).thenReturn(100);
+        when(paymentClient.charge(any(), any())).thenThrow(new PaymentGatewayCircuitOpenException());
+
+        CheckoutRequest request = checkoutRequest("customer-4", false);
+
+        SagaFailedException failure = assertThrows(SagaFailedException.class, () -> orchestrator.checkout(request));
+        assertThat(failure.getMessage()).contains("payment call failed");
+
+        verify(inventoryClient).release("SKU-SAGA-2", 2);
+        verify(inventoryClient).release("SKU-SAGA-1", 1);
+
+        Order order = orderRepository.findAll().stream()
+                .filter(o -> o.getCustomerId().equals("customer-4"))
+                .findFirst().orElseThrow();
+        assertThat(order.getStatus()).isEqualTo(OrderStatus.CANCELLED);
     }
 
     private static PricingQuoteResponse quoteFor(String total) {

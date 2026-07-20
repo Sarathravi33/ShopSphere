@@ -274,6 +274,16 @@ works" does not meet this phase's bar.
 
 ## Phase 6 — Payment Service
 
+**Status: complete.** Built, 4/4 tests passing, verified live end-to-end — a real
+checkout through order-service actually charged the real payment-service over the
+network (confirmed by a real row in `payment_db`), and the CircuitBreaker's full
+lifecycle (closed → opened after 5 real forced failures → half-open trial → closed
+again) was exercised live by hand, matching the tuned thresholds exactly. See
+`implementation_plan.md`'s Phase 6 section and `docs/adr/0018` for what actually
+shipped, including a genuinely-reproduced Resilience4j surprise (`@Bulkhead(type =
+THREADPOOL)` never throws synchronously on rejection). The prompt below is kept as the
+historical record of what was asked for.
+
 ```
 Read implementation_plan.md §3 Phase 6 — ShopSphere learning project. Implement Phase 6
 (payment-service) only; order-service's saga orchestrator already calls a stub payment

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "8f2b6e3a-1c4d-4a9e-9f7b-shopsphere0001",
     "name": "ShopSphere",
-    "description": "ShopSphere Phase 0/1/2/3/4/5 API scenarios: infra health checks, catalog-service product search/create/lookup (with real assertions, not just requests), keyset pagination chaining, the N+1-exercise demo-order endpoint, inventory-service's concurrency-safe decrement (plus its insufficient-stock/not-found/admission-gate edge cases), cart-service's add/get/remove/clear (merge semantics, validation), pricing-service's quote endpoint (each discount type, stacked add-ons, validation), and order-service's checkout Saga (success through to a real Kafka-published outbox event, plus payment-decline and unknown-SKU compensation, each proving inventory was actually released). Run folders top-to-bottom with the Collection Runner so chained variables (testSku, productCursor, testCartId, testOrderSku1/2) carry over correctly. Prerequisite: config-server, discovery-server, api-gateway, catalog-service, inventory-service, cart-service, pricing-service, and order-service all running (plus the Redis container for cart-service and the 3-broker Kafka cluster for order-service) — see README.md.",
+    "description": "ShopSphere Phase 0/1/2/3/4/5/6 API scenarios: infra health checks, catalog-service product search/create/lookup (with real assertions, not just requests), keyset pagination chaining, the N+1-exercise demo-order endpoint, inventory-service's concurrency-safe decrement (plus its insufficient-stock/not-found/admission-gate edge cases), cart-service's add/get/remove/clear (merge semantics, validation), pricing-service's quote endpoint (each discount type, stacked add-ons, validation), order-service's checkout Saga (success through to a real Kafka-published outbox event, plus payment-decline and unknown-SKU compensation, each proving inventory was actually released), and payment-service's charge endpoint (success, decline, and simulated gateway-failure sentinels — the CircuitBreaker/Bulkhead thresholds themselves are proven by PaymentGatewayCircuitBreakerTest/PaymentGatewayBulkheadIsolationTest, not by this collection, to avoid leaving the circuit open for whatever runs next). Run folders top-to-bottom with the Collection Runner so chained variables (testSku, productCursor, testCartId, testOrderSku1/2) carry over correctly. Prerequisite: config-server, discovery-server, api-gateway, catalog-service, inventory-service, cart-service, pricing-service, order-service, and payment-service all running (plus the Redis container for cart-service and the 3-broker Kafka cluster for order-service) — see README.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -14,6 +14,7 @@
     { "key": "cartServiceUrl", "value": "http://localhost:8083", "type": "string" },
     { "key": "pricingServiceUrl", "value": "http://localhost:8085", "type": "string" },
     { "key": "orderServiceUrl", "value": "http://localhost:8086", "type": "string" },
+    { "key": "paymentServiceUrl", "value": "http://localhost:8087", "type": "string" },
     { "key": "testSku", "value": "", "type": "string" },
     { "key": "createdProductId", "value": "", "type": "string" },
     { "key": "productCursor", "value": "", "type": "string" },
@@ -78,7 +79,7 @@
           }]
         },
         {
-          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, PRICING-SERVICE, and ORDER-SERVICE",
+          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, PRICING-SERVICE, ORDER-SERVICE, and PAYMENT-SERVICE",
           "request": {
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
@@ -102,6 +103,9 @@
               "});",
               "pm.test('ORDER-SERVICE is registered', () => {",
               "    pm.expect(pm.response.text()).to.include('ORDER-SERVICE');",
+              "});",
+              "pm.test('PAYMENT-SERVICE is registered', () => {",
+              "    pm.expect(pm.response.text()).to.include('PAYMENT-SERVICE');",
               "});"
             ]}
           }]
@@ -172,6 +176,21 @@
             "method": "GET",
             "header": [],
             "url": { "raw": "{{orderServiceUrl}}/actuator/health", "host": ["{{orderServiceUrl}}"], "path": ["actuator", "health"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Payment Service - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{paymentServiceUrl}}/actuator/health", "host": ["{{paymentServiceUrl}}"], "path": ["actuator", "health"] }
           },
           "event": [{
             "listen": "test",
@@ -1216,6 +1235,104 @@
             "script": { "type": "text/javascript", "exec": [
               "pm.test('Status code is 200 (routed through the gateway)', () => pm.response.to.have.status(200));",
               "pm.test('Status is COMPLETED', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "10. Payment - Charge (CircuitBreaker + Bulkhead)",
+      "description": "Phase 6: the HTTP contract for payment-service's charge endpoint — success, a business decline, and the simulated gateway-outage sentinel (502). Deliberately does NOT push the CircuitBreaker open or saturate a Bulkhead here — doing that from Postman would leave the circuit open (5s wait-duration) or the bulkhead's threads busy for whatever runs next in the same collection or a re-run shortly after. Those actual resilience-pattern proofs live in payment-service's own tests (PaymentGatewayCircuitBreakerTest, PaymentGatewayBulkheadIsolationTest), run with real assertions on circuit state and bulkhead rejection counts, not by hand via Postman. See docs/adr/0018.",
+      "item": [
+        {
+          "name": "Charge - Success (200, approved)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"orderId\": 555001,\n  \"amount\": 42.50\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{paymentServiceUrl}}/api/payments/charge", "host": ["{{paymentServiceUrl}}"], "path": ["api", "payments", "charge"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Approved with a transaction id', () => {",
+              "    pm.expect(json.approved).to.be.true;",
+              "    pm.expect(json.transactionId).to.be.a('string');",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Charge - Business Decline (200, not approved)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"orderId\": 555002,\n  \"amount\": 100000.00\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{paymentServiceUrl}}/api/payments/charge", "host": ["{{paymentServiceUrl}}"], "path": ["api", "payments", "charge"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200 (a decline is not an error)', () => pm.response.to.have.status(200));",
+              "const json = pm.response.json();",
+              "pm.test('Not approved, no transaction id', () => {",
+              "    pm.expect(json.approved).to.be.false;",
+              "    pm.expect(json.transactionId).to.be.null;",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Charge - Simulated Gateway Outage (502)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"orderId\": 555003,\n  \"amount\": 666.66\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{paymentServiceUrl}}/api/payments/charge", "host": ["{{paymentServiceUrl}}"], "path": ["api", "payments", "charge"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 502 (simulated gateway outage sentinel)', () => pm.response.to.have.status(502));",
+              "pm.test('Error message explains the simulated outage', () => {",
+              "    pm.expect(pm.response.json().error).to.include('Simulated gateway outage');",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Charge - Validation Error (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"orderId\": null,\n  \"amount\": -5\n}", "options": { "raw": { "language": "json" } } },
+            "url": { "raw": "{{paymentServiceUrl}}/api/payments/charge", "host": ["{{paymentServiceUrl}}"], "path": ["api", "payments", "charge"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 400 (orderId required, amount must be positive)', () => pm.response.to.have.status(400));"
+            ]}
+          }]
+        },
+        {
+          "name": "Gateway -> payment-service - Charge (discovery-locator routing)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"orderId\": 555004,\n  \"amount\": 15.00\n}", "options": { "raw": { "language": "json" } } },
+            "url": {
+              "raw": "{{gatewayUrl}}/payment-service/api/payments/charge",
+              "host": ["{{gatewayUrl}}"], "path": ["payment-service", "api", "payments", "charge"]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200 (routed through the gateway)', () => pm.response.to.have.status(200));",
+              "pm.test('Approved', () => pm.expect(pm.response.json().approved).to.be.true);"
             ]}
           }]
         }

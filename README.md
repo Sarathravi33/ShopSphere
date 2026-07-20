@@ -6,23 +6,28 @@ concurrency / batch concept, rather than a toy demo. The full concept-to-service
 lives in [implementation_plan.md](implementation_plan.md); this file covers the
 platform itself — what it is, how it's wired, and how to run it.
 
-**Status: Phase 0 (Foundation) complete; Phases 1-5 (catalog-service, cart-service,
-inventory-service, pricing-service, order-service) complete.** `config-server`,
-`discovery-server`, `api-gateway`, `catalog-service`, `inventory-service`,
-`cart-service`, `pricing-service`, and `order-service` exist, build, and have been
-verified running together end-to-end (8 services + Redis + a 3-broker Kafka cluster,
-all live). Docker Desktop is now installed and working (WSL2 had to be installed
-manually after the Store-based `wsl --install` path repeatedly failed — see the note in
-§3 if you hit the same thing). Phase 3 was originally built ahead of Phase 2 while
-Docker wasn't available yet; Phase 2 (cart-service) followed once Redis was available;
-Phase 4 (pricing-service) is pure computation with no persistence, so it had no infra
-dependency at all. **Phase 5 closed out Phase 0's one remaining piece, Kafka** — a
-3-broker KRaft cluster in `docker-compose.yml`, brought up specifically because
-order-service's checkout Saga needed it: a transactional outbox publishes
-`order-events` (partitioned by `customerId`, `acks=all` + idempotent producer), and the
-replication/durability guarantee was proven live by killing a broker mid-produce and
-confirming zero message loss (see
-[docs/adr/0013](docs/adr/0013-kafka-replication-durability.md)).
+**Status: Phase 0 (Foundation) complete; Phases 1-6 (catalog-service, cart-service,
+inventory-service, pricing-service, order-service, payment-service) complete.**
+`config-server`, `discovery-server`, `api-gateway`, `catalog-service`,
+`inventory-service`, `cart-service`, `pricing-service`, `order-service`, and
+`payment-service` exist, build, and have been verified running together end-to-end (9
+services + Redis + a 3-broker Kafka cluster, all live). Docker Desktop is now installed
+and working (WSL2 had to be installed manually after the Store-based `wsl --install`
+path repeatedly failed — see the note in §3 if you hit the same thing). Phase 3 was
+originally built ahead of Phase 2 while Docker wasn't available yet; Phase 2
+(cart-service) followed once Redis was available; Phase 4 (pricing-service) is pure
+computation with no persistence, so it had no infra dependency at all. **Phase 5 closed
+out Phase 0's one remaining piece, Kafka** — a 3-broker KRaft cluster in
+`docker-compose.yml`, brought up specifically because order-service's checkout Saga
+needed it: a transactional outbox publishes `order-events` (partitioned by
+`customerId`, `acks=all` + idempotent producer), and the replication/durability
+guarantee was proven live by killing a broker mid-produce and confirming zero message
+loss (see [docs/adr/0013](docs/adr/0013-kafka-replication-durability.md)). **Phase 6**
+replaced order-service's in-process payment stub with a real `payment-service`: a
+simulated gateway behind a Resilience4j `CircuitBreaker`, plus a fraud-check call
+isolated from the gateway call by two separate `ThreadPoolBulkhead`s — both proven live
+(the circuit genuinely opened after 5 real forced-failure calls, then recovered via a
+half-open trial; see [docs/adr/0018](docs/adr/0018-circuit-breaker-bulkhead-tuning.md)).
 
 > **This file is updated after every phase is implemented.** If you're reading this to
 > understand "what currently exists and runs," this section and §3/§4 below are the
@@ -54,11 +59,13 @@ confirming zero message loss (see
                      └──────┬──────┴──────┬──────┴───────┬───────┘
                             ▼             ▼               ▼
                       order-service ──► payment-service ──► shipping-service
-                    ✅ (Phase 5, Saga        (Phase 6)      (Phase 7)
-                       orchestrator, stubbed payment/shipping clients)
+                    ✅ (Phase 5, Saga    ✅ (Phase 6, Circuit    (Phase 7)
+                       orchestrator,        Breaker + Bulkhead,
+                       stubbed shipping    real gateway call for
+                       client only now)     order-service now)
                             │
                       Kafka (3-broker KRaft, ✅): order-events (more topics as
-                            │                     payment/shipping-service arrive)
+                            │                     shipping-service arrives)
                       ┌─────┴──────┐
                       ▼            ▼
             notification-service  batch-service (Spring Batch, event-triggered)
@@ -97,8 +104,8 @@ needs to know which service owns which path.
   outbox pattern in Phase 5 (order-service's `outbox_event` table).
 - **Postgres runs on your native local install**, not in Docker — deliberately, because
   the native instance was already set up and populated via `scripts.md` before Docker
-  Compose's Postgres service was introduced. `docker-compose.yml` currently defines no
-  services (`services: {}`) as a result. See
+  Compose's Postgres service was introduced; `docker-compose.yml` only ever grew Redis
+  and Kafka, never Postgres. See
   [docs/adr/0003-postgres-native-install-for-local-dev.md](docs/adr/0003-postgres-native-install-for-local-dev.md).
 - **Docker Desktop is installed and working** on this machine (needed WSL2, which had
   to be installed manually — see §3). Redis and a 3-broker Kafka (KRaft mode) cluster
@@ -161,10 +168,12 @@ needs to know which service owns which path.
   `orders` table in its own `order_db`** — see the package-info in `catalog-service`'s
   `orderdemo` package.
 - **order-service's checkout Saga is orchestrated code, not a saga framework** —
-  `OrderSagaOrchestrator.checkout` calls pricing-service, inventory-service, and
-  stubbed payment/shipping clients in sequence, persisting each state transition as its
-  own short local transaction, and compensates (releases reserved inventory, in
-  reverse order) on any failure past the point the order row exists. See
+  `OrderSagaOrchestrator.checkout` calls pricing-service, inventory-service,
+  payment-service, and a still-stubbed shipping client in sequence, persisting each
+  state transition as its own short local transaction, and compensates (releases
+  reserved inventory, in reverse order) on any failure past the point the order row
+  exists — including a payment-service infrastructure failure (bulkhead full, circuit
+  open, gateway call failed), not just a business decline. See
   [docs/adr/0014](docs/adr/0014-saga-orchestration.md).
 - **Payment and shipping are in-process stubs, not real services** — out of scope for
   Phase 5, whose exercise is the Saga/outbox/Kafka mechanics. `PaymentClient` declines
@@ -186,6 +195,21 @@ needs to know which service owns which path.
   `findById` followed by touching `order.getItems()` outside a transaction throws
   `LazyInitializationException`. Caught live while verifying Phase 5 against the real
   running stack, not by a test alone — fixed the same way, with the same technique.
+- **payment-service's fraud-check and gateway calls each get their own `ThreadPoolBulkhead`**
+  (`fraudCheck`: 2 threads + queue 2; `paymentGateway`: 4 threads + queue 4) — a slow
+  fraud-check vendor can never starve gateway capacity, because they don't share a
+  pool. See [docs/adr/0018](docs/adr/0018-circuit-breaker-bulkhead-tuning.md).
+- **Resilience4j's `@Bulkhead(type = THREADPOOL)` never throws synchronously on
+  rejection** — it always returns a `CompletableFuture`, already completed
+  exceptionally with `BulkheadFullException` if rejected. A first draft of
+  `PaymentGatewayBulkheadIsolationTest` assumed a direct throw and saw 6/6 calls
+  "accepted" with nothing ever rejected; the fix was checking
+  `future.isCompletedExceptionally()` immediately rather than expecting a synchronous
+  exception. Documented in ADR 0018 as a real, reproduced surprise, not a hypothetical.
+- **A business decline is a normal 200 response, never an exception** — only genuine
+  infrastructure failures (bulkhead full → 429, circuit open → 503, gateway call
+  itself failed → 502) are errors from payment-service's perspective, and
+  order-service's Saga must compensate on *any* of them, not just on `approved=false`.
 - **If `wsl --install` fails with a generic "Catastrophic failure"**: on this machine
   that meant the Microsoft Store / app-package pipeline `wsl --install` depends on was
   broken, not the underlying Windows features. Fix: enable the two required features
@@ -279,7 +303,7 @@ needs to know which service owns which path.
    This should complete without errors and produce a runnable jar under
    `<module>/target/` for each of `config-server`, `discovery-server`, `api-gateway`,
    `catalog-service`, `inventory-service`, `cart-service`, `pricing-service`,
-   `order-service`.
+   `order-service`, `payment-service`.
 
    To run catalog-service's or inventory-service's tests (both hit the real native
    Postgres install, no mocks/Testcontainers — see `scripts.md`), the Postgres env
@@ -300,6 +324,10 @@ needs to know which service owns which path.
    (its Saga tests hit real Postgres; its partitioning test produces/consumes against
    the real 3-broker cluster): `docker compose up -d kafka-1 kafka-2 kafka-3 && set -a
    && source .env && set +a && mvn -pl order-service test`.
+
+   payment-service's tests need only the Postgres env vars — no Kafka, no Redis; its
+   CircuitBreaker/Bulkhead tests are pure Resilience4j + Spring context, no other infra:
+   `set -a && source .env && set +a && mvn -pl payment-service test`.
 
 ---
 
@@ -386,6 +414,17 @@ Verify: `curl http://localhost:8086/actuator/health` → `{"status":"UP"}`. Flyw
 `order_audit_log`/`outbox_event` in `order_db`. Give the brokers a few seconds to elect
 KRaft controllers before starting order-service if this is a cold `docker compose up`.
 
+```
+# 9. Payment service — new terminal, from repo root. Same env-var requirement as
+# catalog-service/inventory-service (§3). No Kafka/Redis needed.
+cd payment-service
+set -a && source ../.env && set +a && java -jar target/payment-service-0.1.0-SNAPSHOT.jar
+```
+Verify: `curl http://localhost:8087/actuator/health` → `{"status":"UP"}`. Flyway runs
+`V1__init_payment_schema.sql` on first start, creating `payments` in `payment_db`.
+Restart order-service afterward if it started before payment-service was up, so its
+`PaymentClient` resolves `payment-service` through Eureka correctly on first call.
+
 To stop everything, `Ctrl+C` each terminal (or `pkill -f <jar-name>`). Redis and Kafka
 are fine to leave running (`docker compose down` to stop them if you want to — note
 Kafka has no persistent volumes, so `down` loses topic data, `stop`/`start` doesn't).
@@ -465,36 +504,53 @@ curl -X POST http://localhost:8086/api/orders/checkout -H "Content-Type: applica
 }'
 curl http://localhost:8086/api/orders/1   # substitute the orderId the checkout call returned
 ```
-To see the compensation path instead of the happy path, set `unitPrice` to `100000.00`
-or higher — `PaymentClient`'s deterministic decline sentinel — and the response is a
-422 with the Saga's failure reason; re-checking the SKU's inventory afterward shows the
-reservation was released, not left dangling. Same pattern as every other service: the
-Saga's actual correctness claims (reverse-order compensation, exactly-one-partition
-delivery per customer, the bounded executor's `CallerRunsPolicy`, priority-queue
-ordering) are proven with real assertions, not by curling it — see
-`OrderSagaOrchestratorTest`, `OrderEventPartitioningTest`,
-`CheckoutExecutorPolicyTest`, and `FulfillmentDispatchQueueTest`. Run them with:
-`docker compose up -d kafka-1 kafka-2 kafka-3 && set -a && source .env && set +a && mvn
--pl order-service test`.
+To see the compensation path instead of the happy path, set the line item's total so
+`unitPrice x quantity` reaches `100000.00` or higher — payment-service's
+`PaymentGatewayClient.DECLINE_SENTINEL` — and the response is a 422 with the Saga's
+failure reason; re-checking the SKU's inventory afterward shows the reservation was
+released, not left dangling. Same pattern as every other service: the Saga's actual
+correctness claims (reverse-order compensation, exactly-one-partition delivery per
+customer, the bounded executor's `CallerRunsPolicy`, priority-queue ordering, and now
+compensating on a payment-service infrastructure failure too, not just a decline) are
+proven with real assertions, not by curling it — see `OrderSagaOrchestratorTest`,
+`OrderEventPartitioningTest`, `CheckoutExecutorPolicyTest`, and
+`FulfillmentDispatchQueueTest`. Run them with: `docker compose up -d kafka-1 kafka-2
+kafka-3 && set -a && source .env && set +a && mvn -pl order-service test`.
+
+Payment (the charge endpoint payment-service calls also expose directly):
+```
+curl -X POST http://localhost:8087/api/payments/charge -H "Content-Type: application/json" -d '{"orderId": 1, "amount": 42.50}'
+```
+Set `amount` to `666.66` — `PaymentGatewayClient.FORCED_FAILURE_SENTINEL` — to trigger
+a simulated gateway outage (502), or `100000.00`/higher for a normal business decline
+(200, `approved: false`). Repeat the `666.66` call 5 times in a row and the circuit
+opens — every call after that fails immediately with 503 until
+`wait-duration-in-open-state` (5s) elapses, at which point one trial call is let
+through again. The exact tuned thresholds (sliding window, failure rate, bulkhead pool
+sizes) are proven, not just configured, by `PaymentGatewayCircuitBreakerTest` and
+`PaymentGatewayBulkheadIsolationTest` — see docs/adr/0018. Run them with:
+`set -a && source .env && set +a && mvn -pl payment-service test`.
 
 ### API documentation (Swagger / OpenAPI)
 
-catalog-service, inventory-service, cart-service, pricing-service, and order-service
-each serve a generated OpenAPI 3 spec — nothing hand-maintained separately; it's built
-from the `@Tag`/`@Operation`/`@Schema` annotations on the controllers/DTOs, so it can't
-drift out of sync with the actual code the way a hand-written spec can.
+catalog-service, inventory-service, cart-service, pricing-service, order-service, and
+payment-service each serve a generated OpenAPI 3 spec — nothing hand-maintained
+separately; it's built from the `@Tag`/`@Operation`/`@Schema` annotations on the
+controllers/DTOs, so it can't drift out of sync with the actual code the way a
+hand-written spec can.
 
 - Catalog Swagger UI: http://localhost:8082/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Inventory Swagger UI: http://localhost:8084/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Cart Swagger UI: http://localhost:8083/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Pricing Swagger UI: http://localhost:8085/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Order Swagger UI: http://localhost:8086/swagger-ui/index.html (spec: `/v3/api-docs`)
+- Payment Swagger UI: http://localhost:8087/swagger-ui/index.html (spec: `/v3/api-docs`)
 
 ### Postman collection
 
 [postman/ShopSphere.postman_collection.json](postman/ShopSphere.postman_collection.json)
 (+ [postman/ShopSphere.postman_environment.json](postman/ShopSphere.postman_environment.json))
-covers every HTTP scenario all five domain services currently support — infra health
+covers every HTTP scenario all six domain services currently support — infra health
 checks, product create (success/duplicate-409/validation-400), search with each
 filter, keyset pagination across two pages (chained via a captured `nextCursor`),
 get-by-sku (found/404), the demo-order endpoint (seeded/404), inventory
@@ -502,8 +558,11 @@ create/get/decrement (success/insufficient-stock-409/not-found-404/validation-40
 cart add/get/remove/clear (merge semantics, validation-400), pricing quotes across
 every discount type plus stacked add-ons (validation-400), the checkout Saga (success
 through to a completed order, both compensation paths — payment decline and unknown
-SKU — each verifying inventory was actually released back, plus validation-400), and
-requests routed through the gateway's discovery-locator for all five services. Every
+SKU — each verifying inventory was actually released back, plus validation-400),
+payment-service's charge endpoint (success, business decline, simulated gateway-outage
+sentinel, validation-400 — deliberately not the CircuitBreaker/Bulkhead thresholds
+themselves, which live in payment-service's own tests instead, see below), and
+requests routed through the gateway's discovery-locator for all six services. Every
 request has real `pm.test` assertions, not just a saved call — import both files into
 Postman, or run headlessly with [Newman](https://github.com/postmanlabs/newman):
 
@@ -513,16 +572,17 @@ npx newman run postman/ShopSphere.postman_collection.json -e postman/ShopSphere.
 
 Run folders top-to-bottom (or use the Collection Runner) — a few requests chain
 variables from the one before (`testSku`, `productCursor`, `testInventorySku`,
-`testCartId`, `testOrderSku1`/`testOrderSku2`, `checkoutOrderId`). All eight services
+`testCartId`, `testOrderSku1`/`testOrderSku2`, `checkoutOrderId`). All nine services
 (plus Redis and the 3-broker Kafka cluster) must be running first (§5) — give Eureka a
 moment after starting the last service before running the collection; hitting it
 immediately after a service reports healthy can catch registration/route-table
-propagation still in flight (harmless, just re-run). The whole collection (58
-requests, 89 assertions) has been run against this exact stack and passes cleanly.
-(Every service's actual *concurrency* correctness isn't and can't be meaningfully
-tested via Postman's single-threaded requests — that's what the respective
-`*ConcurrencyTest`/`*ThroughputTest`/`OrderSagaOrchestratorTest`-family classes are
-for, see above.)
+propagation still in flight (harmless, just re-run). The whole collection (64
+requests, 99 assertions) has been run against this exact stack and passes cleanly.
+(Every service's actual *concurrency*/*resilience* correctness isn't and can't be
+meaningfully tested via Postman's single-threaded, stateless-between-runs requests —
+that's what the respective `*ConcurrencyTest`/`*ThroughputTest`/
+`OrderSagaOrchestratorTest`/`PaymentGatewayCircuitBreakerTest`/
+`PaymentGatewayBulkheadIsolationTest`-family classes are for, see above.)
 
 ---
 
@@ -554,5 +614,6 @@ for, see above.)
   [0013 (Kafka replication/durability)](docs/adr/0013-kafka-replication-durability.md),
   [0014 (Saga orchestration)](docs/adr/0014-saga-orchestration.md),
   [0015 (transactional outbox + producer config)](docs/adr/0015-transactional-outbox-and-producer-config.md),
-  [0016 (checkout executor policy)](docs/adr/0016-checkout-executor-policy.md), and
-  [0017 (fulfillment dispatch PriorityQueue)](docs/adr/0017-fulfillment-dispatch-priority-queue.md)
+  [0016 (checkout executor policy)](docs/adr/0016-checkout-executor-policy.md),
+  [0017 (fulfillment dispatch PriorityQueue)](docs/adr/0017-fulfillment-dispatch-priority-queue.md), and
+  [0018 (CircuitBreaker/Bulkhead tuning)](docs/adr/0018-circuit-breaker-bulkhead-tuning.md)

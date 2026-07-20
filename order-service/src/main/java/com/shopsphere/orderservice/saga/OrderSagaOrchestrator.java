@@ -89,7 +89,16 @@ public class OrderSagaOrchestrator {
         orderService.updateStatus(orderId, OrderStatus.INVENTORY_RESERVED);
         auditService.record(orderId, "INVENTORY_RESERVED", "items=" + request.items().size());
 
-        PaymentResult payment = paymentClient.charge(orderId, quote.total());
+        PaymentResult payment;
+        try {
+            payment = paymentClient.charge(orderId, quote.total());
+        } catch (RuntimeException paymentCallFailure) {
+            // Covers payment-service being over capacity (429), its gateway circuit
+            // being open (503), or a single gateway call failing (502) — none of these
+            // are a business decline, but all mean this order cannot proceed right now.
+            failAndCompensate(orderId, request.items(), "payment call failed: " + paymentCallFailure.getMessage());
+            throw paymentCallFailure;
+        }
         if (!payment.approved()) {
             failAndCompensate(orderId, request.items(), "payment declined for amount " + quote.total());
         }

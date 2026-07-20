@@ -1,0 +1,45 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_PAYMENT:payment_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    password: ${POSTGRES_ADMIN_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+  flyway:
+    enabled: true
+
+# Tuned deliberately small so a local test/demo can push the circuit open and the
+# bulkheads full in a handful of calls rather than needing hundreds — see
+# docs/adr/0018-circuit-breaker-bulkhead-tuning.md for why each number was picked.
+resilience4j:
+  circuitbreaker:
+    instances:
+      paymentGateway:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        failure-rate-threshold: 50
+        wait-duration-in-open-state: 5s
+        permitted-number-of-calls-in-half-open-state: 3
+        automatic-transition-from-open-to-half-open-enabled: true
+  thread-pool-bulkhead:
+    instances:
+      # The gateway's own pool — isolated from fraudCheck below so a slow fraud-check
+      # vendor can never starve gateway capacity.
+      paymentGateway:
+        core-thread-pool-size: 4
+        max-thread-pool-size: 4
+        queue-capacity: 4
+      fraudCheck:
+        core-thread-pool-size: 2
+        max-thread-pool-size: 2
+        queue-capacity: 2
+
+logging:
+  level:
+    com.shopsphere.paymentservice: debug

@@ -53,8 +53,8 @@ Reserved up front so later phases don't collide with each other or with other lo
 | bulk-import-service | 8090 | Phase 9 |
 | batch-service | 8091 | Phase 10 |
 | Postgres (native) | 5432 | scripts.md |
-| Redis | 6379 | once Docker is available |
-| Kafka brokers | 9092/9093/9094 | once Docker is available, Phase 0's remaining infra piece |
+| Redis | 6379 | via `docker-compose.yml`, Phase 2 |
+| Kafka brokers | 29092/29093/29094 (host-facing `EXTERNAL` listener; 9092 internal to the Docker network) | via `docker-compose.yml`, Phase 5 |
 
 ---
 
@@ -193,7 +193,7 @@ ADR 0007 established in catalog-service — a good example of why "start the ser
 hit it" catches things unit/integration tests alone don't.
 **Concepts:** Distributed Transactions (*Saga Pattern*, *Compensating Transactions*), Transactions (*Propagation REQUIRED/REQUIRES_NEW*), Data Consistency (*DB + Messaging Atomicity*), Producer Architecture (*Acks & Durability*), Event Driven Systems (*Ordering & Partitioning*), Thread Pools (*ExecutorService*, *Rejection Policies*), Data Structures (*Choosing the Right DS* — priority queue).
 **Concrete work:**
-- **Saga orchestrator** ✅: `OrderSagaOrchestrator` drives Reserve-Inventory → Charge-Payment (stub) → Create-Shipment (stub); on failure at any step past the point the order row exists, releases whatever inventory was already reserved, in reverse order — implemented as an explicit state machine (not framework magic), so the compensation path is visible and testable. Payment/shipping are in-process stubs (a `PaymentClient` with a deterministic decline sentinel, a `ShippingClient` that always succeeds) — real payment-service/shipping-service integration is Phases 6-7's job, not this one's. See `docs/adr/0014-saga-orchestration.md`.
+- **Saga orchestrator** ✅: `OrderSagaOrchestrator` drives Reserve-Inventory → Charge-Payment → Create-Shipment (stub); on failure at any step past the point the order row exists, releases whatever inventory was already reserved, in reverse order — implemented as an explicit state machine (not framework magic), so the compensation path is visible and testable. Payment now calls the real payment-service (Phase 6, below) via a Eureka-routed `PaymentClient`; shipping remains an in-process stub (`ShippingClient` that always succeeds) until Phase 7 builds the real service. See `docs/adr/0014-saga-orchestration.md`.
 - **Propagation** ✅: order writes use the default `REQUIRED` transaction; the audit-trail write (`OrderAuditLog`) runs in `REQUIRES_NEW` specifically so it survives a rollback of the main order transaction — `OrderAuditServiceTest.auditRowSurvivesRollbackOfTheSurroundingTransaction` proves the audit row exists even when its caller's transaction rolls back.
 - **Transactional Outbox** ✅: order row + `outbox_event` row written in the *same* local transaction (`OrderService.completeOrder`); a scheduled poller (`OutboxPoller`, not CDC) publishes to Kafka afterward — this is the concrete answer to "DB + messaging atomicity" (no dual-write between Postgres and Kafka). See `docs/adr/0015-transactional-outbox-and-producer-config.md`.
 - **Producer config** ✅: `acks=all`, `enable.idempotence=true`, bounded retries with backoff — same ADR as above justifies the throughput cost against the durability guarantee.
@@ -202,10 +202,37 @@ hit it" catches things unit/integration tests alone don't.
 - **PriorityQueue** ✅: expedited orders surfaced ahead of standard ones in `FulfillmentDispatchQueue`, backed by `PriorityBlockingQueue` (not a hand-rolled lock around a plain `PriorityQueue` — the JDK already provides this). `FulfillmentDispatchQueueTest` proves both the ordering and thread-safety under concurrent producers. See `docs/adr/0017-fulfillment-dispatch-priority-queue.md`.
 
 ### Phase 6 — Payment Service (`payment-service`)
+**Status: complete.** Built, tested (4/4 tests passing: a CircuitBreaker test proving 5
+forced gateway failures open the circuit and a subsequent normal call fails fast with
+`CallNotPermittedException` before ever reaching the gateway logic, and a Bulkhead
+isolation test proving a 6-call, 2-second-latency flood of `fraudCheck`'s pool — 4
+accepted, 2 genuinely rejected — never slows down concurrent `paymentGateway` calls),
+and verified running live end-to-end: a real checkout through order-service actually
+called payment-service over the network (confirmed by a real `payments` row in
+`payment_db`), and the circuit was opened and recovered live by hand — 5 real forced
+gateway-failure calls opened it, a normal call failed fast with 503, and after the
+tuned 5s `wait-duration-in-open-state`, a half-open trial call succeeded and closed it
+again. order-service's `PaymentClient` stub (Phase 5) was replaced with a real
+Eureka-routed HTTP client; `OrderSagaOrchestrator` now compensates on any
+payment-service infrastructure failure (bulkhead full, circuit open, gateway call
+failed), not just a business decline. See docs/adr/0018 for the full tuning writeup,
+including a genuinely-reproduced Resilience4j surprise (`@Bulkhead(type = THREADPOOL)`
+never throws synchronously on rejection — it completes the returned future
+exceptionally instead — which the first draft of the bulkhead test got wrong before
+being fixed).
 **Concepts:** Resilience (*Circuit Breaker*, *Bulkhead Pattern*).
 **Concrete work:**
-- Resilience4j `CircuitBreaker` around the (simulated) external payment gateway call; test forces the breaker open under injected failures and proves the order saga gets a fast-fail compensation trigger instead of hanging.
-- `Bulkhead` isolating the payment-gateway thread pool from the fraud-check thread pool so a slow fraud vendor can't starve payment capacity — load test one dependency slow, prove the other still serves.
+- **CircuitBreaker** ✅: Resilience4j `CircuitBreaker` around the simulated external
+  payment gateway call (`PaymentGatewayClient`); `PaymentGatewayCircuitBreakerTest`
+  forces the breaker open under injected failures and proves a subsequent call fails
+  fast (`CallNotPermittedException`) instead of hanging — and order-service's Saga
+  (`OrderSagaOrchestrator`) treats that exactly like a payment failure, compensating
+  and cancelling the order.
+- **Bulkhead** ✅: two separate `ThreadPoolBulkhead`s — `paymentGateway` (4 core/max,
+  queue 4) and `fraudCheck` (2 core/max, queue 2) — isolating the gateway's thread pool
+  from the fraud-check thread pool so a slow fraud vendor can't starve payment
+  capacity; `PaymentGatewayBulkheadIsolationTest` saturates `fraudCheck` with slow
+  calls and proves `paymentGateway` calls still complete quickly on their own pool.
 
 ### Phase 7 — Shipping Service (`shipping-service`)
 **Concepts:** Distributed Transactions (Saga participant continued), Event Driven Systems (*Kafka Listener Configuration*).
@@ -259,14 +286,15 @@ docker-compose.yml              ✅ Redis (Phase 2) + 3-broker Kafka KRaft clust
 .env / .env.example / .gitignore ✅
 db/init/01-create-databases.sql ✅ dormant — leftover from the superseded Dockerized-Postgres approach
 docs/
-  adr/                           ✅ 0001-0017 so far (Maven, config-server profile,
+  adr/                           ✅ 0001-0018 so far (Maven, config-server profile,
                                     native Postgres, Eureka self-preservation, Flyway,
                                     keyset pagination, N+1 fix, config-client gap,
                                     inventory concurrency control, SKU admission gate,
                                     cart ConcurrentHashMap choice, Strategy vs Decorator,
                                     Kafka replication/durability, Saga orchestration,
                                     transactional outbox + producer config, checkout
-                                    executor policy, fulfillment dispatch PriorityQueue)
+                                    executor policy, fulfillment dispatch PriorityQueue,
+                                    CircuitBreaker/Bulkhead tuning)
   system-design.md                    Phase 11
   engineering-practices/debugging-playbook.md   Phase 11
   runbooks/incident-kafka-consumer-lag.md       Phase 11
@@ -278,7 +306,7 @@ cart-service/                   ✅ Phase 2 — built after inventory-service, o
 inventory-service/              ✅ Phase 3 — built ahead of Phase 2, needs only Postgres
 pricing-service/                ✅ Phase 4 — pure computation, no persistence at all
 order-service/                  ✅ Phase 5 — the Saga orchestrator, transactional outbox, and this repo's first Kafka producer
-payment-service/                      Phase 6
+payment-service/                ✅ Phase 6 — Resilience4j CircuitBreaker + two isolated ThreadPoolBulkheads
 shipping-service/                     Phase 7
 notification-service/                 Phase 8
 bulk-import-service/                  Phase 9
