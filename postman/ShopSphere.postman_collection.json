@@ -81,7 +81,7 @@
           }]
         },
         {
-          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, PRICING-SERVICE, ORDER-SERVICE, PAYMENT-SERVICE, SHIPPING-SERVICE, NOTIFICATION-SERVICE, and BULK-IMPORT-SERVICE",
+          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, PRICING-SERVICE, ORDER-SERVICE, PAYMENT-SERVICE, SHIPPING-SERVICE, NOTIFICATION-SERVICE, BULK-IMPORT-SERVICE, and BATCH-SERVICE",
           "request": {
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
@@ -117,6 +117,9 @@
               "});",
               "pm.test('BULK-IMPORT-SERVICE is registered', () => {",
               "    pm.expect(pm.response.text()).to.include('BULK-IMPORT-SERVICE');",
+              "});",
+              "pm.test('BATCH-SERVICE is registered', () => {",
+              "    pm.expect(pm.response.text()).to.include('BATCH-SERVICE');",
               "});"
             ]}
           }]
@@ -247,6 +250,21 @@
             "method": "GET",
             "header": [],
             "url": { "raw": "{{bulkImportServiceUrl}}/actuator/health", "host": ["{{bulkImportServiceUrl}}"], "path": ["actuator", "health"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Batch Service - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{batchServiceUrl}}/actuator/health", "host": ["{{batchServiceUrl}}"], "path": ["actuator", "health"] }
           },
           "event": [{
             "listen": "test",
@@ -1634,6 +1652,107 @@
             "listen": "test",
             "script": { "type": "text/javascript", "exec": [
               "pm.test('Status code is 200 (routed through the gateway to bulk-import-service)', () => pm.response.to.have.status(200));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "14. Batch - Settlement & Price-Update Jobs (Phase 10)",
+      "description": "Phase 10: batch-service's real production triggers are a Kafka end-of-day-events message (EndOfDayEventListener, authoritative) and a disabled-by-default cron fallback — these endpoints are the manual/demo trigger path, calling the identical JobLauncher. Requests here run against a date with no seeded order-service data, so each job genuinely executes and completes with zero rows processed — a real Spring Batch run, just an empty one. The actual business-logic proofs (chunk-level restart after a poison row, partitioned-vs-single-threaded wall-clock speedup, 500k-row price-update throughput, the real Kafka trigger) need seeded cross-service Postgres data Postman can't provide and are proven with real assertions instead by SettlementJobRestartTest, SettlementPartitioningBenchmarkTest, PriceUpdateJobThroughputTest, and EndOfDayEventListenerTest — see docs/adr/0026 and docs/adr/0027.",
+      "item": [
+        {
+          "name": "Run Settlement Job - Empty Date (200, COMPLETED)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": { "raw": "{{batchServiceUrl}}/api/batch/settlement/run?date={{settlementTestDate}}", "host": ["{{batchServiceUrl}}"], "path": ["api", "batch", "settlement", "run"], "query": [{ "key": "date", "value": "{{settlementTestDate}}" }] }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": { "type": "text/javascript", "exec": [
+                "// A fixed date would collide with Spring Batch's own JobInstanceAlreadyCompleteException",
+                "// on any repeat run against this same persistent database (docs/adr/0026/0027 hit the",
+                "// identical issue in the JUnit tests) — generate fresh dates once per collection run.",
+                "if (!pm.collectionVariables.get('settlementTestDate')) {",
+                "    const base = new Date(2199, 0, 1);",
+                "    base.setDate(base.getDate() + Math.floor(Math.random() * 5000) + 1);",
+                "    pm.collectionVariables.set('settlementTestDate', base.toISOString().slice(0, 10));",
+                "    const base2 = new Date(base);",
+                "    base2.setDate(base2.getDate() + 1);",
+                "    pm.collectionVariables.set('settlementTestDatePartitioned', base2.toISOString().slice(0, 10));",
+                "}"
+              ]}
+            },
+            {
+              "listen": "test",
+              "script": { "type": "text/javascript", "exec": [
+                "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+                "pm.test('Job completed', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));"
+              ]}
+            }
+          ]
+        },
+        {
+          "name": "Run Partitioned Settlement Job - Empty Date (200, COMPLETED)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": { "raw": "{{batchServiceUrl}}/api/batch/settlement/run-partitioned?date={{settlementTestDatePartitioned}}", "host": ["{{batchServiceUrl}}"], "path": ["api", "batch", "settlement", "run-partitioned"], "query": [{ "key": "date", "value": "{{settlementTestDatePartitioned}}" }] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Job completed', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Get Settlement For Date - Empty Result (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{batchServiceUrl}}/api/batch/settlement/{{settlementTestDate}}", "host": ["{{batchServiceUrl}}"], "path": ["api", "batch", "settlement", "{{settlementTestDate}}"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response is an array', () => pm.expect(Array.isArray(pm.response.json())).to.be.true);"
+            ]}
+          }]
+        },
+        {
+          "name": "Run Bulk Price-Update Job (200, COMPLETED)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": { "raw": "{{batchServiceUrl}}/api/batch/price-update/run", "host": ["{{batchServiceUrl}}"], "path": ["api", "batch", "price-update", "run"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Job completed', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Gateway -> batch-service - Get Settlement For Date (discovery-locator routing)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/batch-service/api/batch/settlement/{{settlementTestDate}}",
+              "host": ["{{gatewayUrl}}"], "path": ["batch-service", "api", "batch", "settlement", "{{settlementTestDate}}"]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200 (routed through the gateway to batch-service)', () => pm.response.to.have.status(200));"
             ]}
           }]
         }

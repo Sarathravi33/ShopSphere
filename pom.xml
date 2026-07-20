@@ -55,6 +55,7 @@
         <module>shipping-service</module>
         <module>notification-service</module>
         <module>bulk-import-service</module>
+        <module>batch-service</module>
     </modules>
 
     <dependencyManagement>

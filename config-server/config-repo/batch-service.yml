@@ -1,0 +1,72 @@
+spring:
+  # The PRIMARY datasource — batch-service's OWN database (batch_db). Spring Boot's
+  # Batch/Flyway auto-configuration wires against whichever DataSource bean is
+  # @Primary, so this is where Spring Batch's own JobRepository metadata tables live
+  # alongside this service's own domain tables (settlement, product_price_snapshot).
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_BATCH:batch_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    password: ${POSTGRES_ADMIN_PASSWORD}
+  flyway:
+    enabled: true
+  batch:
+    # Spring Boot auto-runs every discovered Job on startup unless this is false — a
+    # well-known gotcha. Jobs here are launched deliberately: a Kafka event, a cron
+    # fallback, or a manual REST call — never just because the app started.
+    job:
+      enabled: false
+    jdbc:
+      # Spring Batch's OWN metadata schema (BATCH_JOB_INSTANCE, BATCH_STEP_EXECUTION,
+      # etc.) — framework-owned bookkeeping, not application domain data, so this
+      # doesn't contradict docs/adr/0005 (Flyway over Hibernate ddl-auto for THIS
+      # service's own tables, which still get real Flyway migrations below).
+      initialize-schema: always
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
+    consumer:
+      group-id: batch-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: manual_immediate
+
+# Two READ-ONLY secondary datasources — a deliberate, documented exception to this
+# project's usual one-database-per-service isolation (docs/adr/0026): a nightly
+# settlement/reporting job reading another service's data directly is one of the few
+# legitimate real-world cases for it, versus the alternative of order-service exposing
+# a paginated bulk-export API purely to serve this job.
+batch:
+  order-source:
+    datasource:
+      url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_ORDER:order_db}
+      username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+      password: ${POSTGRES_ADMIN_PASSWORD}
+  bulk-import-source:
+    datasource:
+      url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_BULK_IMPORT:bulk_import_db}
+      username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+      password: ${POSTGRES_ADMIN_PASSWORD}
+
+  settlement:
+    chunk-size: 50
+    tax-rate: 0.08
+    # Stands in for real per-order aggregation/tax-calc cost at scale — makes the
+    # partitioned-vs-single-threaded wall-clock comparison meaningful. See docs/adr/0027.
+    simulated-processing-delay-ms: 5
+    report-output-dir: ./batch-service-reports
+    # Event-driven (Kafka end-of-day-events) is authoritative; this cron fallback is
+    # off by default in this exercise specifically so the two trigger paths stay
+    # distinguishable in logs/tests — see docs/adr/0027.
+    cron-trigger-enabled: false
+    cron-trigger-expression: "0 0 2 * * *"
+    end-of-day-events-topic: end-of-day-events
+
+  price-update:
+    chunk-size: 1000
+    markup-factor: 1.05
+
+logging:
+  level:
+    com.shopsphere.batchservice: debug

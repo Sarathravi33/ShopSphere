@@ -431,6 +431,28 @@ I/O) — don't default to "NIO is faster," prove it or disprove it with the benc
 
 ## Phase 10 — Batch Service
 
+**Status: complete.** Built, all tests passing (chunk-restart proof, partitioning
+benchmark, 500k-row price-update throughput, real Kafka trigger), verified live
+end-to-end — three real datasources (`batch_db` primary, plus deliberate read-only
+connections into order-service's `order_db` and bulk-import-service's
+`bulk_import_db`, a documented exception to this project's usual
+one-database-per-service rule), a genuinely reproduced chunk-level restart (a poison
+row fails chunk 2 of 3, chunk 1's rows stay committed, and re-launching with identical
+job parameters resumes without reprocessing them), and a real measured partitioning
+speedup (2062ms single-threaded vs 594ms with 4-way order-id-range partitioning on 300
+orders — "region" was substituted with ID-range partitioning since `orders` has no
+region column). The bulk price-update job chunked-batch-wrote 500,000 rows in ~34s
+into batch-service's own `product_price_snapshot` table, not catalog-service's real
+catalog — that write boundary was a deliberate scope decision, not an oversight. A
+real message produced directly to the Kafka broker's `end-of-day-events` topic
+correctly triggered the settlement Job end to end; a cron fallback exists but is off
+by default so the two trigger paths stay distinguishable. See
+`implementation_plan.md`'s Phase 10 section and `docs/adr/0026` (batch architecture,
+cross-service datasources, restart semantics) and `docs/adr/0027` (partitioning
+benchmark, event-driven vs cron trigger) for what actually shipped — the ADR numbers
+ended up 0026-0027, not the 0017 the prompt below guessed at. The prompt below is
+kept as the historical record of what was asked for.
+
 ```
 Read implementation_plan.md §3 Phase 10 — ShopSphere learning project. Implement Phase
 10 (batch-service, Spring Batch) only; order-service and bulk-import-service already

@@ -1,0 +1,59 @@
+# Self-contained test config (no config-server dependency) — same pattern as every
+# other service's test resources. Three real databases: batch_db (primary), order_db
+# and bulk_import_db (read-only, see docs/adr/0026) — POSTGRES_ADMIN_PASSWORD must be
+# set in the environment, no default.
+spring:
+  cloud:
+    config:
+      enabled: false
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_BATCH:batch_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    password: ${POSTGRES_ADMIN_PASSWORD}
+  flyway:
+    enabled: true
+  batch:
+    job:
+      enabled: false
+    jdbc:
+      initialize-schema: always
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
+    consumer:
+      group-id: batch-service-test
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      ack-mode: manual_immediate
+
+batch:
+  order-source:
+    datasource:
+      url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_ORDER:order_db}
+      username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+      password: ${POSTGRES_ADMIN_PASSWORD}
+  bulk-import-source:
+    datasource:
+      url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_BULK_IMPORT:bulk_import_db}
+      username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+      password: ${POSTGRES_ADMIN_PASSWORD}
+  settlement:
+    chunk-size: 3
+    tax-rate: 0.08
+    # Matches the prod default (not 0) so SettlementPartitioningBenchmarkTest's
+    # parallel-vs-single-threaded comparison is meaningful in this same shared test
+    # context — negligible cost for other tests' small row counts (a few chunks
+    # x 5ms is well under a second).
+    simulated-processing-delay-ms: 5
+    partition-grid-size: 4
+    report-output-dir: ./target/test-reports
+    cron-trigger-enabled: false
+    end-of-day-events-topic: end-of-day-events-test
+  price-update:
+    chunk-size: 500
+    markup-factor: 1.05
+
+eureka:
+  client:
+    enabled: false

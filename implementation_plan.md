@@ -324,7 +324,7 @@ docker-compose.yml              ✅ Redis (Phase 2) + 3-broker Kafka KRaft clust
 .env / .env.example / .gitignore ✅
 db/init/01-create-databases.sql ✅ dormant — leftover from the superseded Dockerized-Postgres approach
 docs/
-  adr/                           ✅ 0001-0025 so far (Maven, config-server profile,
+  adr/                           ✅ 0001-0027 so far (Maven, config-server profile,
                                     native Postgres, Eureka self-preservation, Flyway,
                                     keyset pagination, N+1 fix, config-client gap,
                                     inventory concurrency control, SKU admission gate,
@@ -339,7 +339,9 @@ docs/
                                     threads vs platform thread pool, choreography for
                                     notification-service, streaming vs in-memory bulk
                                     CSV ingestion, memory-mapped vs sequential
-                                    order-history export)
+                                    order-history export, batch architecture +
+                                    cross-service datasources + restart semantics,
+                                    settlement partitioning + event-driven trigger)
   system-design.md                    Phase 11
   engineering-practices/debugging-playbook.md   Phase 11
   runbooks/incident-kafka-consumer-lag.md       Phase 11
@@ -355,7 +357,7 @@ payment-service/                ✅ Phase 6 — Resilience4j CircuitBreaker + tw
 shipping-service/                ✅ Phase 7 — @KafkaListener with retry/backoff/dead-letter-topic, the Saga's first async step
 notification-service/           ✅ Phase 8 — independent choreography consumer, cooperative-sticky rebalancing, Redis idempotency, virtual threads
 bulk-import-service/            ✅ Phase 9 — streaming/backpressured CSV ingestion (naive OOM proven then fixed), drop-folder watcher, mmap vs sequential export
-batch-service/                        Phase 10
+batch-service/                  ✅ Phase 10 — chunk-oriented settlement Job (restartable, partitioned), bulk price-update, event-driven (Kafka) + cron triggers
 concepts.md                     ✅
 implementation_plan.md          ✅
 prompt.md                       ✅

@@ -6,14 +6,14 @@ concurrency / batch concept, rather than a toy demo. The full concept-to-service
 lives in [implementation_plan.md](implementation_plan.md); this file covers the
 platform itself — what it is, how it's wired, and how to run it.
 
-**Status: Phase 0 (Foundation) complete; Phases 1-9 (catalog-service, cart-service,
+**Status: Phase 0 (Foundation) complete; Phases 1-10 (catalog-service, cart-service,
 inventory-service, pricing-service, order-service, payment-service, shipping-service,
-notification-service, bulk-import-service) complete.** `config-server`,
-`discovery-server`, `api-gateway`, `catalog-service`, `inventory-service`,
-`cart-service`, `pricing-service`, `order-service`, `payment-service`,
-`shipping-service`, `notification-service`, and `bulk-import-service` exist, build, and
-have been verified running together end-to-end (12 services + Redis + a 3-broker Kafka
-cluster, all live). Docker
+notification-service, bulk-import-service, batch-service) complete.**
+`config-server`, `discovery-server`, `api-gateway`, `catalog-service`,
+`inventory-service`, `cart-service`, `pricing-service`, `order-service`,
+`payment-service`, `shipping-service`, `notification-service`, `bulk-import-service`,
+and `batch-service` exist, build, and have been verified running together end-to-end
+(13 services + Redis + a 3-broker Kafka cluster, all live). Docker
 Desktop is now installed and working (WSL2 had to be installed manually after the
 Store-based `wsl --install` path repeatedly failed — see the note in §3 if you hit the
 same thing). Phase 3 was originally built ahead of Phase 2 while Docker wasn't
@@ -74,6 +74,21 @@ random access than for sequential writes (see
 [docs/adr/0025](docs/adr/0025-memory-mapped-vs-sequential-order-history-export.md)) —
 live verification also caught a genuine Windows-specific bug (a file with a still-live
 `MappedByteBuffer` can't be reopened) and it's now fixed with unique per-run filenames.
+**Phase 10** added `batch-service`: a chunk-oriented Spring Batch settlement Job
+reading order-service's `orders` directly through a deliberate, documented read-only
+secondary datasource (docs/adr/0026) — a real chunk-level failure (a deterministic
+poison-row sentinel) commits everything before it, and restarting with identical Job
+parameters resumes from the last committed chunk rather than reprocessing from
+scratch, proven live. An order-id-range-partitioned version of the same step (Spring
+Batch's standard substitute for "partition by region," since `orders` has no region
+column — see docs/adr/0027) is measurably faster: 2062ms single-threaded vs 594ms with
+4-way partitioning on 300 orders, real numbers. A bulk price-update Job applies a
+chunked JDBC batch write across 500,000 synthetic staged rows (bulk-import-service's
+Phase 9 staging table) in ~34s — large-volume updates, not one row at a time. A real
+Kafka `EndOfDayEvent` is the authoritative trigger (a cron fallback exists but is off
+by default, deliberately, so the two trigger paths stay distinguishable); a real
+message produced directly to the broker was confirmed live to launch the settlement
+Job end to end.
 
 > **This file is updated after every phase is implemented.** If you're reading this to
 > understand "what currently exists and runs," this section and §3/§4 below are the
@@ -115,8 +130,8 @@ live verification also caught a genuine Windows-specific bug (a file with a stil
                       ┌─────┴──────┐
                       ▼            ▼
             notification-service  batch-service (Spring Batch, event-triggered)
-              ✅ (Phase 8,               ▲          (Phase 10)
-               choreography)      bulk-import-service
+              ✅ (Phase 8,               ▲          ✅ (Phase 10, chunk/partition/
+               choreography)      bulk-import-service    restart, event-driven trigger)
                                     ✅ (Phase 9, streaming CSV ingestion,
                                        drop-folder watcher, mmap export)
 ```
@@ -316,6 +331,30 @@ needs to know which service owns which path.
   Windows, reopening a file that still has a live `MappedByteBuffer` referencing it
   (standard Java has no explicit unmap) throws `FileSystemException`. See
   [docs/adr/0025](docs/adr/0025-memory-mapped-vs-sequential-order-history-export.md).
+- **batch-service reads order-service's `order_db` and bulk-import-service's
+  `bulk_import_db` directly, through two read-only secondary `DataSource` beans — a
+  deliberate, documented exception to this project's usual one-database-per-service
+  isolation, never the other way around.** batch-service never writes to either; its
+  own domain output (settlement, product_price_snapshot) stays in its own `batch_db`.
+  See [docs/adr/0026](docs/adr/0026-batch-architecture-cross-service-datasources-and-restart-semantics.md).
+- **`spring.batch.job.enabled: false` is required** — Spring Boot auto-runs every
+  discovered Spring Batch `Job` on startup otherwise, which would launch the
+  settlement/price-update jobs the instant the service boots rather than only when a
+  Kafka event, cron fallback, or manual REST call actually asks for it.
+- **The settlement Jobs deliberately don't use a `RunIdIncrementer`** — the
+  date/settlement-run job parameters ARE the identity, which is what makes
+  restart-after-failure possible at all (an incrementer would make every launch a new
+  `JobInstance`, and a failed one could never be resumed). The bulk price-update Job
+  is the opposite: every launch is meant to be a fresh instance reprocessing the full
+  staged-row backlog, so it uses a unique `triggeredAt` parameter instead. See
+  docs/adr/0026.
+- **Any Postman/test re-run against fixed settlement dates or job-parameter values
+  will hit Spring Batch's own `JobInstanceAlreadyCompleteException` on the second
+  run** — this is Spring Batch correctly refusing to redo already-completed work, not
+  a bug, but it means every settlement test/demo request needs a genuinely unique
+  date or run-suffix per execution against this persistent database. Hit and fixed in
+  both the JUnit tests and the Postman collection (a prerequest script generates a
+  fresh random date). See docs/adr/0026.
 - **If `wsl --install` fails with a generic "Catastrophic failure"**: on this machine
   that meant the Microsoft Store / app-package pipeline `wsl --install` depends on was
   broken, not the underlying Windows features. Fix: enable the two required features
@@ -410,7 +449,7 @@ needs to know which service owns which path.
    `<module>/target/` for each of `config-server`, `discovery-server`, `api-gateway`,
    `catalog-service`, `inventory-service`, `cart-service`, `pricing-service`,
    `order-service`, `payment-service`, `shipping-service`, `notification-service`,
-   `bulk-import-service`.
+   `bulk-import-service`, `batch-service`.
 
    To run catalog-service's or inventory-service's tests (both hit the real native
    Postgres install, no mocks/Testcontainers — see `scripts.md`), the Postgres env
@@ -450,6 +489,13 @@ needs to know which service owns which path.
    OOM-reproduction test forks its own constrained-heap (`-Xmx128m`) JVM subprocesses
    and generates a real ~120MB CSV file in a temp directory — it takes a few seconds
    longer than the other tests in this module.
+
+   batch-service's tests need the Postgres env vars *and* the Kafka cluster up (three
+   real databases: `batch_db`, plus read-only connections to `order_db` and
+   `bulk_import_db` — see docs/adr/0026): `docker compose up -d kafka-1 kafka-2
+   kafka-3 && set -a && source .env && set +a && mvn -pl batch-service test`. The
+   price-update throughput test inserts and processes 500,000 rows and takes
+   noticeably longer (~1 minute) than the rest of this module's tests.
 
 ---
 
@@ -581,6 +627,22 @@ Verify: `curl http://localhost:8090/actuator/health` → `{"status":"UP"}`. Flyw
 `bulk_import_db`. Creates `./bulk-import-dropfolder/{incoming,processing,exports}`
 under its own working directory on startup — drop a CSV into `incoming/` to see the
 drop-folder watcher pick it up with no HTTP call at all.
+
+```
+# 13. Batch service — new terminal, from repo root. Same Postgres env-var
+# requirement as catalog-service/inventory-service (§3), plus the Kafka cluster
+# (started in step 8) for the end-of-day-event trigger.
+cd batch-service
+set -a && source ../.env && set +a && java -jar target/batch-service-0.1.0-SNAPSHOT.jar
+```
+Verify: `curl http://localhost:8091/actuator/health` → `{"status":"UP"}`. Flyway runs
+`V1__init_batch_schema.sql` on first start, creating `settlement`/
+`product_price_snapshot` in `batch_db`; Spring Batch's own metadata tables
+(`BATCH_JOB_INSTANCE` etc.) are created separately via
+`spring.batch.jdbc.initialize-schema`. No Job runs automatically on startup
+(`spring.batch.job.enabled: false`) — trigger one via `POST
+/api/batch/settlement/run?date=YYYY-MM-DD`, a real end-of-day Kafka message, or
+(disabled by default) the nightly cron fallback.
 
 To stop everything, `Ctrl+C` each terminal (or `pkill -f <jar-name>`). Redis and Kafka
 are fine to leave running (`docker compose down` to stop them if you want to — note
@@ -750,13 +812,37 @@ proven with real measured numbers by `OrderHistoryExportBenchmarkTest` — see
 docs/adr/0025. Run them with: `set -a && source .env && set +a && mvn -pl
 bulk-import-service test`.
 
+Batch (manual triggers — the real production triggers are a Kafka end-of-day event
+and a disabled-by-default cron fallback, see below):
+```
+curl -X POST "http://localhost:8091/api/batch/settlement/run?date=2026-01-15"
+curl -X POST "http://localhost:8091/api/batch/settlement/run-partitioned?date=2026-01-15"
+curl "http://localhost:8091/api/batch/settlement/2026-01-15"
+curl -X POST "http://localhost:8091/api/batch/price-update/run"
+```
+Substitute a date that actually has `orders` rows in `order_db` (from real checkouts,
+Phase 5+) to see non-empty settlement output — an empty date still runs a real Job,
+just with zero rows processed. Re-running the *same* date after it's already
+completed returns 409 (`JobInstanceAlreadyCompleteException`) — Spring Batch
+correctly refusing to redo already-completed work, not a bug; use a different date or
+fix-and-retry a *failed* one to see the restart path. None of the real claims —
+chunk-level restart after a poison row, partitioned-vs-single-threaded wall-clock
+speedup (2062ms vs 594ms on 300 orders), 500,000-row price-update throughput
+(~34s, ~14,500 rows/sec), or the real Kafka trigger — are provable via curl; they're
+proven with real assertions by `SettlementJobRestartTest`,
+`SettlementPartitioningBenchmarkTest`, `PriceUpdateJobThroughputTest`, and
+`EndOfDayEventListenerTest` — see docs/adr/0026 and docs/adr/0027. Run them with:
+`docker compose up -d kafka-1 kafka-2 kafka-3 && set -a && source .env && set +a &&
+mvn -pl batch-service test`.
+
 ### API documentation (Swagger / OpenAPI)
 
 catalog-service, inventory-service, cart-service, pricing-service, order-service,
-payment-service, shipping-service, notification-service, and bulk-import-service each
-serve a generated OpenAPI 3 spec — nothing hand-maintained separately; it's built from
-the `@Tag`/`@Operation`/`@Schema` annotations on the controllers/DTOs, so it can't
-drift out of sync with the actual code the way a hand-written spec can.
+payment-service, shipping-service, notification-service, bulk-import-service, and
+batch-service each serve a generated OpenAPI 3 spec — nothing hand-maintained
+separately; it's built from the `@Tag`/`@Operation`/`@Schema` annotations on the
+controllers/DTOs, so it can't drift out of sync with the actual code the way a
+hand-written spec can.
 
 - Catalog Swagger UI: http://localhost:8082/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Inventory Swagger UI: http://localhost:8084/swagger-ui/index.html (spec: `/v3/api-docs`)
@@ -767,12 +853,13 @@ drift out of sync with the actual code the way a hand-written spec can.
 - Shipping Swagger UI: http://localhost:8088/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Notification Swagger UI: http://localhost:8089/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Bulk Import Swagger UI: http://localhost:8090/swagger-ui/index.html (spec: `/v3/api-docs`)
+- Batch Swagger UI: http://localhost:8091/swagger-ui/index.html (spec: `/v3/api-docs`)
 
 ### Postman collection
 
 [postman/ShopSphere.postman_collection.json](postman/ShopSphere.postman_collection.json)
 (+ [postman/ShopSphere.postman_environment.json](postman/ShopSphere.postman_environment.json))
-covers every HTTP scenario all nine domain services currently support — infra health
+covers every HTTP scenario all ten domain services currently support — infra health
 checks, product create (success/duplicate-409/validation-400), search with each
 filter, keyset pagination across two pages (chained via a captured `nextCursor`),
 get-by-sku (found/404), the demo-order endpoint (seeded/404), inventory
@@ -797,7 +884,14 @@ committed fixture, staged-row introspection, the order-history export benchmark 
 validation-400 for a missing file part — the naive-vs-streaming OOM proof and the
 memory-mapped-vs-sequential benchmark numbers are proven by
 `NaiveVsStreamingImportOomTest`/`OrderHistoryExportBenchmarkTest` instead, see below),
-and requests routed through the gateway's discovery-locator for all nine services.
+batch-service's HTTP surface (manual settlement/price-update Job triggers against a
+date with no seeded data, so each call genuinely executes a real Spring Batch Job to
+`COMPLETED` with zero rows — a real run, just an empty one; the actual chunk-restart,
+partitioning-speedup, and throughput proofs need seeded cross-service Postgres data
+Postman can't provide, so they're proven by
+`SettlementJobRestartTest`/`SettlementPartitioningBenchmarkTest`/
+`PriceUpdateJobThroughputTest`/`EndOfDayEventListenerTest` instead, see below), and
+requests routed through the gateway's discovery-locator for all ten services.
 Every request has real `pm.test` assertions, not just a saved call — import both
 files into Postman, or run headlessly with
 [Newman](https://github.com/postmanlabs/newman):
@@ -813,17 +907,21 @@ file's location.
 
 Run folders top-to-bottom (or use the Collection Runner) — a few requests chain
 variables from the one before (`testSku`, `productCursor`, `testInventorySku`,
-`testCartId`, `testOrderSku1`/`testOrderSku2`, `checkoutOrderId`). All twelve services
-(plus Redis and the 3-broker Kafka cluster) must be running first (§5) — give Eureka a
-moment after starting the last service before running the collection; hitting it
-immediately after a service reports healthy can catch registration/route-table
-propagation still in flight (harmless, just re-run). The Bulk Import folder (5
-requests, 8 assertions) has been run headlessly against a live gateway +
-bulk-import-service twice in a row and passes cleanly both times (the second run is
-what caught the memory-mapped-file Windows bug now fixed, see docs/adr/0025); the
-Notification folder (5 requests, 9 assertions) was verified the same way in Phase 8;
-the full collection was previously verified end-to-end at 68 requests/105 assertions
-before Phase 8 added the Notification folder.
+`testCartId`, `testOrderSku1`/`testOrderSku2`, `checkoutOrderId`). All thirteen
+services (plus Redis and the 3-broker Kafka cluster) must be running first (§5) —
+give Eureka a moment after starting the last service before running the collection;
+hitting it immediately after a service reports healthy can catch registration/
+route-table propagation still in flight (harmless, just re-run). The Batch folder (5
+requests, 9 assertions) uses a prerequest script generating a fresh random date each
+run specifically so repeat Newman runs don't collide with Spring Batch's own
+`JobInstanceAlreadyCompleteException` (see docs/adr/0026) — verified headlessly
+twice in a row against a live gateway + batch-service, both passing cleanly. The Bulk
+Import folder (5 requests, 8 assertions) has been run headlessly against a live
+gateway + bulk-import-service twice in a row and passes cleanly both times (the
+second run is what caught the memory-mapped-file Windows bug now fixed, see
+docs/adr/0025); the Notification folder (5 requests, 9 assertions) was verified the
+same way in Phase 8; the full collection was previously verified end-to-end at 68
+requests/105 assertions before Phase 8 added the Notification folder.
 (Every service's actual *concurrency*/*resilience*/*async* correctness isn't and can't
 be meaningfully tested via Postman's single-threaded, stateless-between-runs requests —
 that's what the respective `*ConcurrencyTest`/`*ThroughputTest`/
@@ -831,8 +929,10 @@ that's what the respective `*ConcurrencyTest`/`*ThroughputTest`/
 `PaymentGatewayBulkheadIsolationTest`/`ShipmentRequestListenerTest`/
 `OrderShipmentEventListenerTest`/`NotificationServiceIdempotencyTest`/
 `OrderEventNotificationListenerTest`/`MarketingBlastBenchmarkTest`/
-`NaiveVsStreamingImportOomTest`/`OrderHistoryExportBenchmarkTest`-family classes are
-for, see above.)
+`NaiveVsStreamingImportOomTest`/`OrderHistoryExportBenchmarkTest`/
+`SettlementJobRestartTest`/`SettlementPartitioningBenchmarkTest`/
+`PriceUpdateJobThroughputTest`/`EndOfDayEventListenerTest`-family classes are for, see
+above.)
 
 ---
 
@@ -872,5 +972,7 @@ for, see above.)
   [0021 (manual ack + Redis-backed idempotency)](docs/adr/0021-manual-ack-and-redis-backed-notification-idempotency.md),
   [0022 (virtual threads vs platform thread pool)](docs/adr/0022-virtual-threads-vs-platform-thread-pool-for-marketing-blast.md),
   [0023 (choreography for notification-service)](docs/adr/0023-choreography-for-notification-service.md),
-  [0024 (streaming vs in-memory bulk CSV ingestion)](docs/adr/0024-streaming-vs-in-memory-bulk-csv-ingestion.md), and
-  [0025 (memory-mapped vs sequential order-history export)](docs/adr/0025-memory-mapped-vs-sequential-order-history-export.md)
+  [0024 (streaming vs in-memory bulk CSV ingestion)](docs/adr/0024-streaming-vs-in-memory-bulk-csv-ingestion.md),
+  [0025 (memory-mapped vs sequential order-history export)](docs/adr/0025-memory-mapped-vs-sequential-order-history-export.md),
+  [0026 (batch architecture, cross-service datasources, restart semantics)](docs/adr/0026-batch-architecture-cross-service-datasources-and-restart-semantics.md), and
+  [0027 (settlement partitioning + event-driven batch trigger)](docs/adr/0027-settlement-partitioning-and-event-driven-batch-trigger.md)
