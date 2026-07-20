@@ -35,7 +35,8 @@ public class OrderEventNotificationListener {
     @KafkaListener(
             topics = "${notification.kafka.order-events-topic:order-events}",
             groupId = "${spring.kafka.consumer.group-id}",
-            concurrency = "${notification.kafka.listener.concurrency:6}"
+            concurrency = "${notification.kafka.listener.concurrency:6}",
+            containerFactory = "orderEventListenerContainerFactory"
     )
     public void onOrderEvent(String payload, Acknowledgment acknowledgment) throws Exception {
         // order-events carries more than one event type (ORDER_COMPLETED, and later

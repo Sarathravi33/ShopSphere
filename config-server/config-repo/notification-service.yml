@@ -33,6 +33,16 @@ notification:
       # 3 instances, or most threads across the fleet sit permanently idle — see
       # docs/adr/0020, which hit exactly this with 3 instances all left at 6.
       concurrency: 6
+      # Added after a real live-simulated poison-pill incident showed this listener
+      # had no retry/DLT handling at all, relying on Spring Boot's autoconfigured
+      # default (a bounded FixedBackOff with no recoverer) — a poisoned message was
+      # silently abandoned after 10 attempts, its partition's offset never advancing
+      # and no further errors logged. See docs/runbooks/incident-kafka-consumer-lag.md
+      # and OrderEventKafkaConsumerConfig.
+      retry:
+        max-attempts: 3
+        initial-interval-ms: 300
+        multiplier: 2.0
   idempotency:
     # How long a processed order's idempotency key survives in Redis — long enough
     # to outlast any realistic redelivery window (a crashed consumer resuming, a

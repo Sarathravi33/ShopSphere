@@ -481,6 +481,29 @@ decision.
 
 ## Phase 11 — Cross-cutting senior-engineering artifacts
 
+**Status: complete.** All three artifacts produced, and the two that called for real
+exercises actually ran them, not hypothetically. `docs/system-design.md` cites
+specific real numbers from Phases 0-10 (e.g. the 12.3x ConcurrentHashMap speedup,
+the 60/60 Kafka broker-kill recovery, the 2062ms→594ms partitioning benchmark), not
+generic trade-off essays. `docs/engineering-practices/debugging-playbook.md` was
+exercised against a real regression deliberately reintroduced into
+`InventoryController` (wired to `decrementNaive` instead of `decrementPessimistic`)
+on a throwaway branch — the investigation hit a real dead end (the first
+reproduction attempt passed even with the bug present, because
+`SkuAdmissionGate`'s JVM-local lock masked it within one instance) before a
+cross-instance test genuinely reproduced 10/10 oversell where ≤5 should succeed;
+fixed, and given a new regression test that itself needed a mid-flight fix once it
+surfaced a real `@Transactional`-proxy gotcha.
+`docs/runbooks/incident-kafka-consumer-lag.md` is a real incident: a poison-pill
+message produced against the live stack genuinely stalled a partition of
+notification-service's consumer group — silently, with no further errors once
+Spring Boot's default retry count exhausted — mitigated live via a manual offset
+seek, then permanently fixed by adding real retry+DLT handling (mirroring
+shipping-service's docs/adr/0019), verified live end to end including a second real
+bug (an `AckMode` regression) the existing test suite caught in the first version of
+that fix. See `implementation_plan.md`'s Phase 11 section for the artifact list; the
+prompt below is kept as the historical record of what was asked for.
+
 ```
 Read implementation_plan.md §3 Phase 11 and §5 — ShopSphere learning project. All
 services from Phases 0-10 already exist. This phase produces documentation artifacts

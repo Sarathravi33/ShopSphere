@@ -6,9 +6,10 @@ concurrency / batch concept, rather than a toy demo. The full concept-to-service
 lives in [implementation_plan.md](implementation_plan.md); this file covers the
 platform itself — what it is, how it's wired, and how to run it.
 
-**Status: Phase 0 (Foundation) complete; Phases 1-10 (catalog-service, cart-service,
+**Status: Phase 0 (Foundation) complete; Phases 1-11 (catalog-service, cart-service,
 inventory-service, pricing-service, order-service, payment-service, shipping-service,
-notification-service, bulk-import-service, batch-service) complete.**
+notification-service, bulk-import-service, batch-service, cross-cutting
+senior-engineering artifacts) complete.**
 `config-server`, `discovery-server`, `api-gateway`, `catalog-service`,
 `inventory-service`, `cart-service`, `pricing-service`, `order-service`,
 `payment-service`, `shipping-service`, `notification-service`, `bulk-import-service`,
@@ -89,6 +90,26 @@ Kafka `EndOfDayEvent` is the authoritative trigger (a cron fallback exists but i
 by default, deliberately, so the two trigger paths stay distinguishable); a real
 message produced directly to the broker was confirmed live to launch the settlement
 Job end to end.
+**Phase 11** produced three cross-cutting artifacts, not a new service:
+[docs/system-design.md](docs/system-design.md) (trade-off analysis and scalability
+thinking, citing specific ADRs and real measured numbers, not restating them);
+[docs/engineering-practices/debugging-playbook.md](docs/engineering-practices/debugging-playbook.md),
+written and then genuinely exercised — a real regression (`InventoryController`
+wired to the wrong `InventoryService` decrement method) was reintroduced on a
+throwaway branch, investigated by actually following the playbook's own six steps
+(including a real dead end: the first reproduction attempt passed even with the bug
+present, because `SkuAdmissionGate`'s per-instance lock masked it), fixed, and given
+a new regression test (`InventoryControllerConcurrencyTest`) that itself needed a
+mid-flight fix once it surfaced a `@Transactional`-proxy gotcha; and
+[docs/runbooks/incident-kafka-consumer-lag.md](docs/runbooks/incident-kafka-consumer-lag.md),
+a real poison-pill message produced against the live stack that genuinely stalled a
+partition of `notification-service`'s consumer group (silently — no further errors
+once the default retry count exhausted, only visible via `LAG`), mitigated live via a
+manual offset seek, and permanently fixed by adding the retry+DLT handling
+shipping-service already had (docs/adr/0019) — verified live end to end, including a
+second real bug the existing test suite caught in the first version of that fix
+(a hand-built container factory silently reverting `AckMode` away from
+`MANUAL_IMMEDIATE`).
 
 > **This file is updated after every phase is implemented.** If you're reading this to
 > understand "what currently exists and runs," this section and §3/§4 below are the
@@ -315,6 +336,18 @@ needs to know which service owns which path.
   `SETNX`-style claim); the ops-channel ping is `@Async` fire-and-forget on Spring's
   plain default executor and is not part of the ack/idempotency guarantee at all. See
   [docs/adr/0021](docs/adr/0021-manual-ack-and-redis-backed-notification-idempotency.md).
+- **notification-service's `order-events` listener now has real retry + dead-letter-topic
+  handling** (`OrderEventKafkaConsumerConfig`), added after a live-simulated incident
+  showed it previously had none — a poison-pill message exhausted Spring Boot's
+  default bounded retry and then silently stalled its partition forever, with no
+  further errors logged. See
+  [docs/runbooks/incident-kafka-consumer-lag.md](docs/runbooks/incident-kafka-consumer-lag.md).
+  A hand-built `ConcurrentKafkaListenerContainerFactory` does **not** automatically
+  inherit `spring.kafka.listener.ack-mode` from config the way the autoconfigured
+  default factory does — it must be set explicitly
+  (`ContainerProperties.AckMode.MANUAL_IMMEDIATE`), or the manual-ack guarantee
+  (docs/adr/0021) silently reverts to batch auto-ack. Caught by the existing test
+  suite, not by inspection.
 - **`NaiveBulkCsvReader` (bulk-import-service) is never wired to an HTTP endpoint —
   it exists only to be proven `OutOfMemoryError`-prone by a test.** Exposing a
   guaranteed-OOM code path in a running service would be a genuine self-inflicted
@@ -390,6 +423,24 @@ needs to know which service owns which path.
   a concurrency test in one transaction would serialize everything through a single
   connection and defeat the point); they clean up their own seeded rows in
   `@AfterEach` instead.
+- **A bare `new InventoryService(repository)` cannot exercise `decrementPessimistic`
+  at all** — `@Transactional` only takes effect through Spring's proxy around the
+  *managed* bean; a manually-constructed instance has no transactional proxy, so its
+  pessimistic-lock query throws `InvalidDataAccessApiUsageException: Query requires
+  transaction be in progress`. Hit directly while writing
+  `InventoryControllerConcurrencyTest` for
+  [docs/engineering-practices/debugging-playbook.md](docs/engineering-practices/debugging-playbook.md)'s
+  worked example — the fix was varying only `SkuAdmissionGate` instances across the
+  same real managed `InventoryService` bean, not constructing a second raw service
+  instance the way `InventorySynchronizedConcurrencyTest`'s (non-transactional)
+  method under test can get away with.
+- **`SkuAdmissionGate`'s per-SKU lock is JVM-local and will mask a wrong-method
+  regression within a single instance** — a concurrency test hitting one instance of
+  `InventoryController` can pass even if the controller is wired to the wrong
+  `InventoryService` decrement method, since the gate itself fully serializes calls
+  for a given SKU regardless of which inner method runs. Proving the regression
+  needs a cross-instance test (two independent gates, docs/engineering-practices/debugging-playbook.md) —
+  a real dead end hit and documented, not assumed away.
 - **cart-service's `GET /api/carts/{cartId}` never 404s** — an unseen cart is just an
   empty cart. Nothing is written to Redis until the first mutation (`addItem`/
   `removeItem`); a pure read on a never-touched cart leaves no trace in Redis at all.
@@ -948,6 +999,15 @@ above.)
 - [scripts.md](scripts.md) — native Postgres DDL/DML setup and verification scripts
 - [postman/](postman/) — Postman collection + environment covering every current API scenario (§5 above)
 - Swagger UI (catalog-service running) — http://localhost:8082/swagger-ui/index.html
+- [docs/system-design.md](docs/system-design.md) — trade-off analysis (orchestration
+  vs choreography, sync vs async, consistency vs availability) and scalability
+  thinking (Phase 11)
+- [docs/engineering-practices/debugging-playbook.md](docs/engineering-practices/debugging-playbook.md) —
+  the six-step investigation playbook, exercised for real against a genuine
+  reintroduced regression in inventory-service (Phase 11)
+- [docs/runbooks/incident-kafka-consumer-lag.md](docs/runbooks/incident-kafka-consumer-lag.md) —
+  a real, live-simulated poison-pill incident against notification-service's
+  `order-events` consumer group, with a real fix verified live (Phase 11)
 - `docs/adr/` — architecture decision records:
   [0001 (Maven build)](docs/adr/0001-maven-multi-module-build.md),
   [0002 (config-server native profile)](docs/adr/0002-config-server-native-profile.md),

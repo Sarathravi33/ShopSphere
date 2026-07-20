@@ -342,9 +342,9 @@ docs/
                                     order-history export, batch architecture +
                                     cross-service datasources + restart semantics,
                                     settlement partitioning + event-driven trigger)
-  system-design.md                    Phase 11
-  engineering-practices/debugging-playbook.md   Phase 11
-  runbooks/incident-kafka-consumer-lag.md       Phase 11
+  system-design.md                ✅ Phase 11 — trade-off analysis + scalability thinking, citing real ADRs/numbers
+  engineering-practices/debugging-playbook.md ✅ Phase 11 — six-step playbook, exercised for real on a genuine reintroduced inventory-service regression
+  runbooks/incident-kafka-consumer-lag.md     ✅ Phase 11 — real live-simulated poison-pill incident, real fix verified live
 config-server/                  ✅ Phase 0
 discovery-server/               ✅ Phase 0
 api-gateway/                    ✅ Phase 0
