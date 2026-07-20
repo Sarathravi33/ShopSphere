@@ -386,6 +386,25 @@ Write:
 
 ## Phase 9 — Bulk Import Service
 
+**Status: complete.** Built, all tests passing (naive-vs-streaming OOM reproduction,
+drop-folder ingestion, upload endpoint, memory-mapped-vs-sequential export benchmark),
+verified live end-to-end — a real ~120MB/2M-row CSV genuinely OOMs
+`NaiveBulkCsvReader` in a constrained (`-Xmx128m`) forked JVM while
+`StreamingBulkCsvReader`'s bounded-queue backpressured reader succeeds on the
+identical file/heap. Two genuine bugs were caught and fixed during live
+verification, not just described: a `WatchService`/`ENTRY_CREATE` race where the
+drop-folder watcher copied a file before its writer finished flushing (fixed with a
+size-stability poll), and a Windows-specific `FileSystemException` reopening a file
+with a still-live `MappedByteBuffer` from a prior call (fixed with unique per-run
+filenames). The order-history export benchmark showed memory-mapping's real advantage
+is ~230-250x for genuine random access vs only ~2.5-2.8x for purely sequential writes
+— a more nuanced result than the initial hypothesis, confirmed by real measurement.
+See `implementation_plan.md`'s Phase 9 section and `docs/adr/0024`
+(streaming/backpressure + both bugs) and `docs/adr/0025` (memory-mapped vs sequential,
+with the real numbers) for what actually shipped — the ADR numbers ended up 0024-0025,
+not the 0015-0016 the prompt below guessed at. The prompt below is kept as the
+historical record of what was asked for.
+
 ```
 Read implementation_plan.md §3 Phase 9 — ShopSphere learning project. Implement Phase 9
 (bulk-import-service) only.

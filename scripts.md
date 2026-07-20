@@ -26,13 +26,14 @@ Run this **once**, connected as your native Postgres superuser.
 CREATE ROLE shopsphere_admin WITH LOGIN PASSWORD '<PASSWORD_FROM_ENV>' CREATEDB;
 
 -- 1b. One database per service that needs Postgres
--- (cart-service uses Redis, notification-service is stateless — neither needs one)
+-- (cart-service and notification-service use Redis only — neither needs one)
 CREATE DATABASE catalog_db    OWNER shopsphere_admin;
 CREATE DATABASE pricing_db    OWNER shopsphere_admin;
 CREATE DATABASE inventory_db  OWNER shopsphere_admin;
 CREATE DATABASE order_db      OWNER shopsphere_admin;
 CREATE DATABASE payment_db    OWNER shopsphere_admin;
 CREATE DATABASE shipping_db   OWNER shopsphere_admin;
+CREATE DATABASE bulk_import_db OWNER shopsphere_admin;
 CREATE DATABASE batch_db      OWNER shopsphere_admin;
 ```
 
@@ -69,6 +70,7 @@ psql -h localhost -p 5432 -U shopsphere_admin -d inventory_db -c "CREATE TABLE I
 psql -h localhost -p 5432 -U shopsphere_admin -d order_db     -c "CREATE TABLE IF NOT EXISTS _shopsphere_healthcheck (id SERIAL PRIMARY KEY, checked_at TIMESTAMPTZ NOT NULL DEFAULT now());"
 psql -h localhost -p 5432 -U shopsphere_admin -d payment_db   -c "CREATE TABLE IF NOT EXISTS _shopsphere_healthcheck (id SERIAL PRIMARY KEY, checked_at TIMESTAMPTZ NOT NULL DEFAULT now());"
 psql -h localhost -p 5432 -U shopsphere_admin -d shipping_db  -c "CREATE TABLE IF NOT EXISTS _shopsphere_healthcheck (id SERIAL PRIMARY KEY, checked_at TIMESTAMPTZ NOT NULL DEFAULT now());"
+psql -h localhost -p 5432 -U shopsphere_admin -d bulk_import_db -c "CREATE TABLE IF NOT EXISTS _shopsphere_healthcheck (id SERIAL PRIMARY KEY, checked_at TIMESTAMPTZ NOT NULL DEFAULT now());"
 psql -h localhost -p 5432 -U shopsphere_admin -d batch_db     -c "CREATE TABLE IF NOT EXISTS _shopsphere_healthcheck (id SERIAL PRIMARY KEY, checked_at TIMESTAMPTZ NOT NULL DEFAULT now());"
 ```
 
@@ -91,6 +93,7 @@ psql -h localhost -p 5432 -U shopsphere_admin -d inventory_db -c "INSERT INTO _s
 psql -h localhost -p 5432 -U shopsphere_admin -d order_db     -c "INSERT INTO _shopsphere_healthcheck DEFAULT VALUES;"
 psql -h localhost -p 5432 -U shopsphere_admin -d payment_db   -c "INSERT INTO _shopsphere_healthcheck DEFAULT VALUES;"
 psql -h localhost -p 5432 -U shopsphere_admin -d shipping_db  -c "INSERT INTO _shopsphere_healthcheck DEFAULT VALUES;"
+psql -h localhost -p 5432 -U shopsphere_admin -d bulk_import_db -c "INSERT INTO _shopsphere_healthcheck DEFAULT VALUES;"
 psql -h localhost -p 5432 -U shopsphere_admin -d batch_db     -c "INSERT INTO _shopsphere_healthcheck DEFAULT VALUES;"
 ```
 
@@ -107,10 +110,11 @@ psql -h localhost -p 5432 -U shopsphere_admin -d inventory_db -c "SELECT * FROM 
 psql -h localhost -p 5432 -U shopsphere_admin -d order_db     -c "SELECT * FROM _shopsphere_healthcheck ORDER BY checked_at DESC;"
 psql -h localhost -p 5432 -U shopsphere_admin -d payment_db   -c "SELECT * FROM _shopsphere_healthcheck ORDER BY checked_at DESC;"
 psql -h localhost -p 5432 -U shopsphere_admin -d shipping_db  -c "SELECT * FROM _shopsphere_healthcheck ORDER BY checked_at DESC;"
+psql -h localhost -p 5432 -U shopsphere_admin -d bulk_import_db -c "SELECT * FROM _shopsphere_healthcheck ORDER BY checked_at DESC;"
 psql -h localhost -p 5432 -U shopsphere_admin -d batch_db     -c "SELECT * FROM _shopsphere_healthcheck ORDER BY checked_at DESC;"
 ```
 
-Expect exactly one row (`id = 1`, a recent `checked_at`) printed for each of the seven
+Expect exactly one row (`id = 1`, a recent `checked_at`) printed for each of the eight
 databases. If a database is missing or the role can't connect, this is where you'll see
 it — a `FATAL: database "..." does not exist` or `password authentication failed` here
 means step 1 didn't complete, not a problem with step 2.
@@ -129,7 +133,7 @@ psql -h localhost -p 5432 -U shopsphere_admin -d catalog_db -c "\l"
 ```
 
 `\du shopsphere_admin` should show the role with login + createdb privileges; `\l`
-should list all seven `*_db` databases owned by `shopsphere_admin`.
+should list all eight `*_db` databases owned by `shopsphere_admin`.
 
 ---
 
@@ -142,6 +146,7 @@ DROP DATABASE IF EXISTS inventory_db;
 DROP DATABASE IF EXISTS order_db;
 DROP DATABASE IF EXISTS payment_db;
 DROP DATABASE IF EXISTS shipping_db;
+DROP DATABASE IF EXISTS bulk_import_db;
 DROP DATABASE IF EXISTS batch_db;
 DROP ROLE IF EXISTS shopsphere_admin;
 ```

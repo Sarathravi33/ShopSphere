@@ -1,0 +1,36 @@
+# Self-contained test config (no config-server dependency) — same pattern as every
+# other service's test resources. Points at the native Postgres bulk_import_db;
+# POSTGRES_ADMIN_PASSWORD must be set in the environment, no default.
+spring:
+  cloud:
+    config:
+      enabled: false
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_BULK_IMPORT:bulk_import_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    password: ${POSTGRES_ADMIN_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  flyway:
+    enabled: true
+  servlet:
+    multipart:
+      max-file-size: 2GB
+      max-request-size: 2GB
+
+bulk-import:
+  streaming:
+    batch-size: 200
+    queue-capacity: 4
+  drop-folder:
+    incoming-dir: ./target/test-dropfolder/incoming
+    processing-dir: ./target/test-dropfolder/processing
+    poll-timeout-ms: 200
+  export:
+    output-dir: ./target/test-exports
+
+eureka:
+  client:
+    enabled: false

@@ -81,7 +81,7 @@
           }]
         },
         {
-          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, PRICING-SERVICE, ORDER-SERVICE, PAYMENT-SERVICE, SHIPPING-SERVICE, and NOTIFICATION-SERVICE",
+          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, PRICING-SERVICE, ORDER-SERVICE, PAYMENT-SERVICE, SHIPPING-SERVICE, NOTIFICATION-SERVICE, and BULK-IMPORT-SERVICE",
           "request": {
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
@@ -114,6 +114,9 @@
               "});",
               "pm.test('NOTIFICATION-SERVICE is registered', () => {",
               "    pm.expect(pm.response.text()).to.include('NOTIFICATION-SERVICE');",
+              "});",
+              "pm.test('BULK-IMPORT-SERVICE is registered', () => {",
+              "    pm.expect(pm.response.text()).to.include('BULK-IMPORT-SERVICE');",
               "});"
             ]}
           }]
@@ -229,6 +232,21 @@
             "method": "GET",
             "header": [],
             "url": { "raw": "{{notificationServiceUrl}}/actuator/health", "host": ["{{notificationServiceUrl}}"], "path": ["actuator", "health"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Bulk Import Service - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{bulkImportServiceUrl}}/actuator/health", "host": ["{{bulkImportServiceUrl}}"], "path": ["actuator", "health"] }
           },
           "event": [{
             "listen": "test",
@@ -1512,6 +1530,110 @@
             "listen": "test",
             "script": { "type": "text/javascript", "exec": [
               "pm.test('Status code is 200 (routed through the gateway to notification-service)', () => pm.response.to.have.status(200));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "13. Bulk Import - Streaming CSV Ingestion (Phase 9)",
+      "description": "Phase 9: bulk-import-service's real, production-facing import path is always the bounded-memory streaming reader (docs/adr/0024) — the naive Files.readAllLines() alternative is deliberately never exposed over HTTP (it exists only to be proven OOM-prone by NaiveVsStreamingImportOomTest) so this folder doesn't exercise it. The upload here uses a small committed fixture (postman/fixtures/bulk-import-sample.csv) — the real streaming/backpressure/OOM-avoidance claims are proven with a genuinely large (~120MB, 2M-row) generated file in NaiveVsStreamingImportOomTest, not here. Drop-folder ingestion (WatchService + FileChannel, docs/adr/0024) and the memory-mapped-vs-sequential order-history export (docs/adr/0025) are likewise Kafka-less/file-system features not meaningfully exercised via a single-threaded HTTP client — see OrderHistoryExportBenchmarkTest and DropFolderWatcherServiceTest for those.",
+      "item": [
+        {
+          "name": "Upload Bulk Product CSV - Success (200)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                { "key": "file", "type": "file", "src": "fixtures/bulk-import-sample.csv" }
+              ]
+            },
+            "url": { "raw": "{{bulkImportServiceUrl}}/api/bulk-import/products", "host": ["{{bulkImportServiceUrl}}"], "path": ["api", "bulk-import", "products"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('2 rows read and imported, none skipped', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body.rowsRead).to.eql(2);",
+              "    pm.expect(body.rowsImported).to.eql(2);",
+              "    pm.expect(body.rowsSkipped).to.eql(0);",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Upload Bulk Product CSV - Validation Error, no file part (400)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": { "mode": "formdata", "formdata": [
+              { "key": "note", "value": "no file part sent — must be rejected", "type": "text" }
+            ] },
+            "url": { "raw": "{{bulkImportServiceUrl}}/api/bulk-import/products", "host": ["{{bulkImportServiceUrl}}"], "path": ["api", "bulk-import", "products"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 400', () => pm.response.to.have.status(400));"
+            ]}
+          }]
+        },
+        {
+          "name": "Recent Staged Products (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{bulkImportServiceUrl}}/api/bulk-import/staged-products?limit=5", "host": ["{{bulkImportServiceUrl}}"], "path": ["api", "bulk-import", "staged-products"], "query": [{ "key": "limit", "value": "5" }] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response is an array', () => pm.expect(Array.isArray(pm.response.json())).to.be.true);"
+            ]}
+          }]
+        },
+        {
+          "name": "Order History Export Benchmark - Sequential vs Memory-Mapped (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{bulkImportServiceUrl}}/api/bulk-import/order-history-export/benchmark?rowCount=2000", "host": ["{{bulkImportServiceUrl}}"], "path": ["api", "bulk-import", "order-history-export", "benchmark"], "query": [{ "key": "rowCount", "value": "2000" }] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('All 4 write-strategy combinations are returned', () => {",
+              "    const body = pm.response.json();",
+              "    pm.expect(body).to.have.lengthOf(4);",
+              "    const strategies = body.map(r => r.writePattern + ':' + r.strategy);",
+              "    pm.expect(strategies).to.include('SEQUENTIAL:BUFFERED_STREAM');",
+              "    pm.expect(strategies).to.include('SEQUENTIAL:MEMORY_MAPPED');",
+              "    pm.expect(strategies).to.include('RANDOM_ACCESS:RANDOM_ACCESS_FILE');",
+              "    pm.expect(strategies).to.include('RANDOM_ACCESS:MEMORY_MAPPED');",
+              "});"
+            ]}
+          }]
+        },
+        {
+          "name": "Gateway -> bulk-import-service - Recent Staged Products (discovery-locator routing)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/bulk-import-service/api/bulk-import/staged-products",
+              "host": ["{{gatewayUrl}}"], "path": ["bulk-import-service", "api", "bulk-import", "staged-products"]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200 (routed through the gateway to bulk-import-service)', () => pm.response.to.have.status(200));"
             ]}
           }]
         }

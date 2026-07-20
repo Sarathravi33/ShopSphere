@@ -1,0 +1,43 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_BULK_IMPORT:bulk_import_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    password: ${POSTGRES_ADMIN_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+        # Batch-inserts staged rows in real JDBC batches (not one round-trip per row)
+        # — the whole point of StreamingBulkProductImportService's batching design.
+        jdbc:
+          batch_size: 500
+        order_inserts: true
+  flyway:
+    enabled: true
+
+bulk-import:
+  streaming:
+    # Rows per batch handed from the reader thread to the writer thread via the
+    # bounded queue below, and per JDBC batch insert. See docs/adr/0024.
+    batch-size: 500
+    # Bounded queue capacity between the reader (producer) and writer (consumer)
+    # threads — this is what makes the backpressure real: once this many batches are
+    # queued and unconsumed, the reader's queue.put() blocks instead of piling up
+    # unbounded heap. See docs/adr/0024.
+    queue-capacity: 4
+  drop-folder:
+    # Both created (if missing) relative to the service's working directory on
+    # startup — no special OS path setup required to try this locally.
+    incoming-dir: ./bulk-import-dropfolder/incoming
+    processing-dir: ./bulk-import-dropfolder/processing
+    poll-timeout-ms: 500
+  export:
+    # Where OrderHistoryExportService's benchmark writes its output files.
+    output-dir: ./bulk-import-dropfolder/exports
+
+logging:
+  level:
+    com.shopsphere.bulkimportservice: debug

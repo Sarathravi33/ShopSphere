@@ -1,0 +1,14 @@
+server:
+  port: 8090
+spring:
+  application:
+    name: bulk-import-service
+  config:
+    import: optional:configserver:http://localhost:8888
+  servlet:
+    multipart:
+      # A bulk product CSV can genuinely be several hundred MB — Spring's default
+      # 1MB/10MB multipart limits would reject exactly the files this service exists
+      # to handle.
+      max-file-size: 2GB
+      max-request-size: 2GB

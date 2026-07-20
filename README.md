@@ -6,13 +6,14 @@ concurrency / batch concept, rather than a toy demo. The full concept-to-service
 lives in [implementation_plan.md](implementation_plan.md); this file covers the
 platform itself — what it is, how it's wired, and how to run it.
 
-**Status: Phase 0 (Foundation) complete; Phases 1-8 (catalog-service, cart-service,
+**Status: Phase 0 (Foundation) complete; Phases 1-9 (catalog-service, cart-service,
 inventory-service, pricing-service, order-service, payment-service, shipping-service,
-notification-service) complete.** `config-server`, `discovery-server`, `api-gateway`,
-`catalog-service`, `inventory-service`, `cart-service`, `pricing-service`,
-`order-service`, `payment-service`, `shipping-service`, and `notification-service`
-exist, build, and have been verified running together end-to-end (11 services + Redis
-+ a 3-broker Kafka cluster, all live). Docker
+notification-service, bulk-import-service) complete.** `config-server`,
+`discovery-server`, `api-gateway`, `catalog-service`, `inventory-service`,
+`cart-service`, `pricing-service`, `order-service`, `payment-service`,
+`shipping-service`, `notification-service`, and `bulk-import-service` exist, build, and
+have been verified running together end-to-end (12 services + Redis + a 3-broker Kafka
+cluster, all live). Docker
 Desktop is now installed and working (WSL2 had to be installed manually after the
 Store-based `wsl --install` path repeatedly failed — see the note in §3 if you hit the
 same thing). Phase 3 was originally built ahead of Phase 2 while Docker wasn't
@@ -56,6 +57,23 @@ A `MarketingBlastService` benchmarks Java 21 virtual threads against a bounded
 platform-thread pool on real, measured numbers (~3x faster for a 5000-subscriber,
 I/O-bound fan-out — see
 [docs/adr/0022](docs/adr/0022-virtual-threads-vs-platform-thread-pool-for-marketing-blast.md)).
+**Phase 9** added `bulk-import-service`: a deliberately-bad `Files.readAllLines()`
+CSV reader that genuinely throws `OutOfMemoryError` on a large file under a
+constrained heap, replaced by a `BufferedReader`-based streaming reader with real
+backpressure (a bounded queue between the reader and writer threads) into a staging
+table — the same file, same constrained heap, processed successfully by the streaming
+version where the naive one crashed (see
+[docs/adr/0024](docs/adr/0024-streaming-vs-in-memory-bulk-csv-ingestion.md)). A
+drop-folder watcher (`WatchService` + `FileChannel`) picks up files with no HTTP call
+needed — live verification caught a real race (a file copied before its writer
+finished flushing) and it's now fixed with a size-stability check. An order-history
+export benchmark compares `MappedByteBuffer` against a plain sequential buffered write
+under both sequential and genuinely random access patterns, with real measured numbers
+showing memory-mapping's advantage is roughly two orders of magnitude larger for
+random access than for sequential writes (see
+[docs/adr/0025](docs/adr/0025-memory-mapped-vs-sequential-order-history-export.md)) —
+live verification also caught a genuine Windows-specific bug (a file with a still-live
+`MappedByteBuffer` can't be reopened) and it's now fixed with unique per-run filenames.
 
 > **This file is updated after every phase is implemented.** If you're reading this to
 > understand "what currently exists and runs," this section and §3/§4 below are the
@@ -98,7 +116,9 @@ I/O-bound fan-out — see
                       ▼            ▼
             notification-service  batch-service (Spring Batch, event-triggered)
               ✅ (Phase 8,               ▲          (Phase 10)
-               choreography)      bulk-import-service (Phase 9)
+               choreography)      bulk-import-service
+                                    ✅ (Phase 9, streaming CSV ingestion,
+                                       drop-folder watcher, mmap export)
 ```
 
 Every box other than config-server/discovery-server/api-gateway is its own deployable
@@ -280,6 +300,22 @@ needs to know which service owns which path.
   `SETNX`-style claim); the ops-channel ping is `@Async` fire-and-forget on Spring's
   plain default executor and is not part of the ack/idempotency guarantee at all. See
   [docs/adr/0021](docs/adr/0021-manual-ack-and-redis-backed-notification-idempotency.md).
+- **`NaiveBulkCsvReader` (bulk-import-service) is never wired to an HTTP endpoint —
+  it exists only to be proven `OutOfMemoryError`-prone by a test.** Exposing a
+  guaranteed-OOM code path in a running service would be a genuine self-inflicted
+  denial of service. Real uploads always go through `StreamingBulkCsvReader`'s
+  bounded-queue, backpressured path. See
+  [docs/adr/0024](docs/adr/0024-streaming-vs-in-memory-bulk-csv-ingestion.md).
+- **bulk-import-service's drop-folder watcher waits for a file's size to stop
+  changing before moving/importing it — a real race was caught live**: `WatchService`'s
+  `ENTRY_CREATE` fires the instant a file's directory entry appears, not once its
+  writer has finished flushing content; a file dropped via a shell redirect was once
+  copied while still empty. See docs/adr/0024.
+- **bulk-import-service's order-history export benchmark uses a unique filename per
+  call, not just per `rowCount` — a real Windows-specific bug was caught live**: on
+  Windows, reopening a file that still has a live `MappedByteBuffer` referencing it
+  (standard Java has no explicit unmap) throws `FileSystemException`. See
+  [docs/adr/0025](docs/adr/0025-memory-mapped-vs-sequential-order-history-export.md).
 - **If `wsl --install` fails with a generic "Catastrophic failure"**: on this machine
   that meant the Microsoft Store / app-package pipeline `wsl --install` depends on was
   broken, not the underlying Windows features. Fix: enable the two required features
@@ -373,7 +409,8 @@ needs to know which service owns which path.
    This should complete without errors and produce a runnable jar under
    `<module>/target/` for each of `config-server`, `discovery-server`, `api-gateway`,
    `catalog-service`, `inventory-service`, `cart-service`, `pricing-service`,
-   `order-service`, `payment-service`, `shipping-service`, `notification-service`.
+   `order-service`, `payment-service`, `shipping-service`, `notification-service`,
+   `bulk-import-service`.
 
    To run catalog-service's or inventory-service's tests (both hit the real native
    Postgres install, no mocks/Testcontainers — see `scripts.md`), the Postgres env
@@ -407,6 +444,12 @@ needs to know which service owns which path.
    notification-service's tests need Redis *and* the Kafka cluster up — no Postgres env
    vars needed at all (no relational DB): `docker compose up -d redis kafka-1 kafka-2
    kafka-3 && mvn -pl notification-service test`.
+
+   bulk-import-service's tests need only the Postgres env vars — no Kafka, no Redis:
+   `set -a && source .env && set +a && mvn -pl bulk-import-service test`. The
+   OOM-reproduction test forks its own constrained-heap (`-Xmx128m`) JVM subprocesses
+   and generates a real ~120MB CSV file in a temp directory — it takes a few seconds
+   longer than the other tests in this module.
 
 ---
 
@@ -526,6 +569,18 @@ same consumer group (the live rebalance exercise, see docs/adr/0020), start addi
 instances with `--server.port=<other-port>
 --notification.kafka.listener.concurrency=<6 / instance-count>` — leaving concurrency
 at its single-instance default of 6 starves every instance but the first.
+
+```
+# 12. Bulk import service — new terminal, from repo root. Same Postgres env-var
+# requirement as catalog-service/inventory-service (§3). No Kafka/Redis needed.
+cd bulk-import-service
+set -a && source ../.env && set +a && java -jar target/bulk-import-service-0.1.0-SNAPSHOT.jar
+```
+Verify: `curl http://localhost:8090/actuator/health` → `{"status":"UP"}`. Flyway runs
+`V1__init_bulk_import_schema.sql` on first start, creating `staged_product_row` in
+`bulk_import_db`. Creates `./bulk-import-dropfolder/{incoming,processing,exports}`
+under its own working directory on startup — drop a CSV into `incoming/` to see the
+drop-folder watcher pick it up with no HTTP call at all.
 
 To stop everything, `Ctrl+C` each terminal (or `pkill -f <jar-name>`). Redis and Kafka
 are fine to leave running (`docker compose down` to stop them if you want to — note
@@ -676,13 +731,32 @@ are proven by `NotificationServiceIdempotencyTest` and
 `docker compose up -d redis kafka-1 kafka-2 kafka-3 && mvn -pl notification-service
 test`.
 
+Bulk Import (upload always goes through the real, bounded-memory streaming path —
+there's no endpoint for the deliberately-OOMing naive reader, see below):
+```
+curl -X POST http://localhost:8090/api/bulk-import/products -F "file=@postman/fixtures/bulk-import-sample.csv"
+curl "http://localhost:8090/api/bulk-import/staged-products?limit=5"
+curl "http://localhost:8090/api/bulk-import/order-history-export/benchmark?rowCount=20000"
+```
+Drop a CSV into `bulk-import-service/bulk-import-dropfolder/incoming/` (created on
+first startup) instead of using `curl`, and watch it get moved to `processing/` and
+imported with no HTTP call at all. The naive-vs-streaming OOM claim isn't something to
+poke at via curl — `NaiveVsStreamingImportOomTest` forks two constrained-heap
+(`-Xmx128m`) JVM subprocesses against the identical ~120MB/2M-row generated file: the
+naive reader genuinely crashes with `OutOfMemoryError`, the streaming reader succeeds
+— see docs/adr/0024. The memory-mapped-vs-sequential export claim (mmap wins by
+~230-250x for genuine random access, only ~2.5-2.8x for purely sequential writes) is
+proven with real measured numbers by `OrderHistoryExportBenchmarkTest` — see
+docs/adr/0025. Run them with: `set -a && source .env && set +a && mvn -pl
+bulk-import-service test`.
+
 ### API documentation (Swagger / OpenAPI)
 
 catalog-service, inventory-service, cart-service, pricing-service, order-service,
-payment-service, shipping-service, and notification-service each serve a generated
-OpenAPI 3 spec — nothing hand-maintained separately; it's built from the
-`@Tag`/`@Operation`/`@Schema` annotations on the controllers/DTOs, so it can't drift
-out of sync with the actual code the way a hand-written spec can.
+payment-service, shipping-service, notification-service, and bulk-import-service each
+serve a generated OpenAPI 3 spec — nothing hand-maintained separately; it's built from
+the `@Tag`/`@Operation`/`@Schema` annotations on the controllers/DTOs, so it can't
+drift out of sync with the actual code the way a hand-written spec can.
 
 - Catalog Swagger UI: http://localhost:8082/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Inventory Swagger UI: http://localhost:8084/swagger-ui/index.html (spec: `/v3/api-docs`)
@@ -692,12 +766,13 @@ out of sync with the actual code the way a hand-written spec can.
 - Payment Swagger UI: http://localhost:8087/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Shipping Swagger UI: http://localhost:8088/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Notification Swagger UI: http://localhost:8089/swagger-ui/index.html (spec: `/v3/api-docs`)
+- Bulk Import Swagger UI: http://localhost:8090/swagger-ui/index.html (spec: `/v3/api-docs`)
 
 ### Postman collection
 
 [postman/ShopSphere.postman_collection.json](postman/ShopSphere.postman_collection.json)
 (+ [postman/ShopSphere.postman_environment.json](postman/ShopSphere.postman_environment.json))
-covers every HTTP scenario all eight domain services currently support — infra health
+covers every HTTP scenario all nine domain services currently support — infra health
 checks, product create (success/duplicate-409/validation-400), search with each
 filter, keyset pagination across two pages (chained via a captured `nextCursor`),
 get-by-sku (found/404), the demo-order endpoint (seeded/404), inventory
@@ -717,32 +792,46 @@ notification-service's HTTP surface (recent-sends introspection, the marketing-b
 demo for both executor types, validation-400 — the actual consume/idempotency/
 rebalance mechanics are Kafka-driven and proven by
 `NotificationServiceIdempotencyTest`/`OrderEventNotificationListenerTest` instead, see
-below), and requests routed through the gateway's discovery-locator for all eight
-services. Every request has real `pm.test` assertions, not just a saved call — import
-both files into Postman, or run headlessly with
+below), bulk-import-service's HTTP surface (a real multipart CSV upload against a
+committed fixture, staged-row introspection, the order-history export benchmark demo,
+validation-400 for a missing file part — the naive-vs-streaming OOM proof and the
+memory-mapped-vs-sequential benchmark numbers are proven by
+`NaiveVsStreamingImportOomTest`/`OrderHistoryExportBenchmarkTest` instead, see below),
+and requests routed through the gateway's discovery-locator for all nine services.
+Every request has real `pm.test` assertions, not just a saved call — import both
+files into Postman, or run headlessly with
 [Newman](https://github.com/postmanlabs/newman):
 
 ```
-npx newman run postman/ShopSphere.postman_collection.json -e postman/ShopSphere.postman_environment.json
+npx newman run postman/ShopSphere.postman_collection.json -e postman/ShopSphere.postman_environment.json --working-dir postman
 ```
+
+`--working-dir postman` is required for the Bulk Import folder's file-upload request
+to resolve its fixture (`postman/fixtures/bulk-import-sample.csv`) correctly — Newman
+resolves a multipart `src` path relative to the working directory, not the collection
+file's location.
 
 Run folders top-to-bottom (or use the Collection Runner) — a few requests chain
 variables from the one before (`testSku`, `productCursor`, `testInventorySku`,
-`testCartId`, `testOrderSku1`/`testOrderSku2`, `checkoutOrderId`). All eleven services
+`testCartId`, `testOrderSku1`/`testOrderSku2`, `checkoutOrderId`). All twelve services
 (plus Redis and the 3-broker Kafka cluster) must be running first (§5) — give Eureka a
 moment after starting the last service before running the collection; hitting it
 immediately after a service reports healthy can catch registration/route-table
-propagation still in flight (harmless, just re-run). The Notification folder (5
-requests, 9 assertions) has been run headlessly against a live gateway +
-notification-service and passes cleanly; the full collection was previously verified
-end-to-end at 68 requests/105 assertions before Phase 8 added the Notification folder.
+propagation still in flight (harmless, just re-run). The Bulk Import folder (5
+requests, 8 assertions) has been run headlessly against a live gateway +
+bulk-import-service twice in a row and passes cleanly both times (the second run is
+what caught the memory-mapped-file Windows bug now fixed, see docs/adr/0025); the
+Notification folder (5 requests, 9 assertions) was verified the same way in Phase 8;
+the full collection was previously verified end-to-end at 68 requests/105 assertions
+before Phase 8 added the Notification folder.
 (Every service's actual *concurrency*/*resilience*/*async* correctness isn't and can't
 be meaningfully tested via Postman's single-threaded, stateless-between-runs requests —
 that's what the respective `*ConcurrencyTest`/`*ThroughputTest`/
 `OrderSagaOrchestratorTest`/`PaymentGatewayCircuitBreakerTest`/
 `PaymentGatewayBulkheadIsolationTest`/`ShipmentRequestListenerTest`/
 `OrderShipmentEventListenerTest`/`NotificationServiceIdempotencyTest`/
-`OrderEventNotificationListenerTest`/`MarketingBlastBenchmarkTest`-family classes are
+`OrderEventNotificationListenerTest`/`MarketingBlastBenchmarkTest`/
+`NaiveVsStreamingImportOomTest`/`OrderHistoryExportBenchmarkTest`-family classes are
 for, see above.)
 
 ---
@@ -781,5 +870,7 @@ for, see above.)
   [0019 (async shipment step + Kafka listener error handling)](docs/adr/0019-async-shipment-step-and-kafka-listener-error-handling.md),
   [0020 (consumer group + cooperative-sticky rebalancing)](docs/adr/0020-notification-consumer-group-and-cooperative-sticky-rebalancing.md),
   [0021 (manual ack + Redis-backed idempotency)](docs/adr/0021-manual-ack-and-redis-backed-notification-idempotency.md),
-  [0022 (virtual threads vs platform thread pool)](docs/adr/0022-virtual-threads-vs-platform-thread-pool-for-marketing-blast.md), and
-  [0023 (choreography for notification-service)](docs/adr/0023-choreography-for-notification-service.md)
+  [0022 (virtual threads vs platform thread pool)](docs/adr/0022-virtual-threads-vs-platform-thread-pool-for-marketing-blast.md),
+  [0023 (choreography for notification-service)](docs/adr/0023-choreography-for-notification-service.md),
+  [0024 (streaming vs in-memory bulk CSV ingestion)](docs/adr/0024-streaming-vs-in-memory-bulk-csv-ingestion.md), and
+  [0025 (memory-mapped vs sequential order-history export)](docs/adr/0025-memory-mapped-vs-sequential-order-history-export.md)

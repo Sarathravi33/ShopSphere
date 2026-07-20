@@ -54,6 +54,7 @@
         <module>payment-service</module>
         <module>shipping-service</module>
         <module>notification-service</module>
+        <module>bulk-import-service</module>
     </modules>
 
     <dependencyManagement>
