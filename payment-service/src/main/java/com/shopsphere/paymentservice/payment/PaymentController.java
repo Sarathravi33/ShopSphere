@@ -3,6 +3,8 @@ package com.shopsphere.paymentservice.payment;
 import com.shopsphere.paymentservice.gateway.PaymentGatewayUnavailableException;
 import com.shopsphere.paymentservice.payment.dto.ChargeRequest;
 import com.shopsphere.paymentservice.payment.dto.ChargeResponse;
+import com.shopsphere.paymentservice.payment.dto.RefundRequest;
+import com.shopsphere.paymentservice.payment.dto.RefundResponse;
 import io.github.resilience4j.bulkhead.BulkheadFullException;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.swagger.v3.oas.annotations.Operation;
@@ -17,6 +19,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
 
@@ -49,6 +52,23 @@ public class PaymentController {
     public ChargeResponse charge(@Valid @RequestBody ChargeRequest request) {
         Payment payment = paymentService.charge(request.orderId(), request.amount());
         return new ChargeResponse(payment.getId(), payment.getStatus() == PaymentStatus.APPROVED, payment.getGatewayTransactionId());
+    }
+
+    /**
+     * Refunds the most recent approved charge for an order — the Saga's compensation
+     * when shipment creation (Phase 7) fails after payment already succeeded.
+     *
+     * @throws ResponseStatusException 404 if there's no approved payment for this order
+     */
+    @PostMapping("/refund")
+    @Operation(summary = "Refund an order's most recent approved charge", description = "The Saga's compensation for a payment that succeeded before a later step (shipment creation) failed.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Refunded"),
+            @ApiResponse(responseCode = "404", description = "No approved payment exists for this order")
+    })
+    public RefundResponse refund(@Valid @RequestBody RefundRequest request) {
+        Payment payment = paymentService.refund(request.orderId());
+        return new RefundResponse(payment.getId(), payment.getAmount(), payment.getStatus() == PaymentStatus.REFUNDED);
     }
 
     @ExceptionHandler(CallNotPermittedException.class)

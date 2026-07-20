@@ -44,19 +44,23 @@ public class OrderController {
     }
 
     /**
-     * Runs the checkout Saga to completion.
+     * Runs the checkout Saga through payment and requests shipment asynchronously.
+     * The response reflects {@code PAYMENT_CHARGED}, not completion — shipment
+     * creation happens out-of-band via Kafka (see docs/adr/0019); poll
+     * {@link #getById} to observe the order reach {@code COMPLETED} (or
+     * {@code CANCELLED}, if shipment creation ultimately fails).
      *
      * @throws PricingRejectedException if pricing-service rejects the request (400) —
      *                                   nothing was reserved, nothing to compensate
-     * @throws SagaFailedException      if a later step failed and was fully
-     *                                   compensated (422)
+     * @throws SagaFailedException      if pricing/inventory/payment failed and
+     *                                   everything so far was fully compensated (422)
      */
     @PostMapping("/checkout")
-    @Operation(summary = "Run the checkout Saga", description = "Quotes pricing, reserves inventory, charges payment, and creates a shipment — compensates in reverse order on failure. See docs/adr/0014.")
+    @Operation(summary = "Run the checkout Saga", description = "Quotes pricing, reserves inventory, charges payment, and requests shipment asynchronously — compensates in reverse order on failure. See docs/adr/0014 and docs/adr/0019.")
     @ApiResponses({
-            @ApiResponse(responseCode = "200", description = "Order completed"),
+            @ApiResponse(responseCode = "200", description = "Payment charged and shipment requested — poll GET /api/orders/{id} for the terminal COMPLETED/CANCELLED status"),
             @ApiResponse(responseCode = "400", description = "Validation failed, or pricing-service rejected the request"),
-            @ApiResponse(responseCode = "422", description = "The Saga failed and was fully compensated — the order is CANCELLED")
+            @ApiResponse(responseCode = "422", description = "The Saga failed before shipment could even be requested, and was fully compensated — the order is CANCELLED")
     })
     public CheckoutResult checkout(@Valid @RequestBody CheckoutRequest request) {
         return checkoutFanOutService.submit(request);

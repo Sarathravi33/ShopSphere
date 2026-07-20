@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "8f2b6e3a-1c4d-4a9e-9f7b-shopsphere0001",
     "name": "ShopSphere",
-    "description": "ShopSphere Phase 0/1/2/3/4/5/6 API scenarios: infra health checks, catalog-service product search/create/lookup (with real assertions, not just requests), keyset pagination chaining, the N+1-exercise demo-order endpoint, inventory-service's concurrency-safe decrement (plus its insufficient-stock/not-found/admission-gate edge cases), cart-service's add/get/remove/clear (merge semantics, validation), pricing-service's quote endpoint (each discount type, stacked add-ons, validation), order-service's checkout Saga (success through to a real Kafka-published outbox event, plus payment-decline and unknown-SKU compensation, each proving inventory was actually released), and payment-service's charge endpoint (success, decline, and simulated gateway-failure sentinels — the CircuitBreaker/Bulkhead thresholds themselves are proven by PaymentGatewayCircuitBreakerTest/PaymentGatewayBulkheadIsolationTest, not by this collection, to avoid leaving the circuit open for whatever runs next). Run folders top-to-bottom with the Collection Runner so chained variables (testSku, productCursor, testCartId, testOrderSku1/2) carry over correctly. Prerequisite: config-server, discovery-server, api-gateway, catalog-service, inventory-service, cart-service, pricing-service, order-service, and payment-service all running (plus the Redis container for cart-service and the 3-broker Kafka cluster for order-service) — see README.md.",
+    "description": "ShopSphere Phase 0/1/2/3/4/5/6/7 API scenarios: infra health checks, catalog-service product search/create/lookup (with real assertions, not just requests), keyset pagination chaining, the N+1-exercise demo-order endpoint, inventory-service's concurrency-safe decrement (plus its insufficient-stock/not-found/admission-gate edge cases), cart-service's add/get/remove/clear (merge semantics, validation), pricing-service's quote endpoint (each discount type, stacked add-ons, validation), order-service's checkout Saga (success through to PAYMENT_CHARGED — shipment creation is asynchronous as of Phase 7, see docs/adr/0019 — plus payment-decline and unknown-SKU compensation, each proving inventory was actually released), payment-service's charge endpoint (success, decline, and simulated gateway-failure sentinels — the CircuitBreaker/Bulkhead thresholds themselves are proven by PaymentGatewayCircuitBreakerTest/PaymentGatewayBulkheadIsolationTest, not by this collection), and shipping-service's HTTP surface (not-found paths and gateway routing — shipment creation itself is Kafka-driven, not a synchronous endpoint, so it's proven by ShipmentRequestListenerTest/OrderShipmentEventListenerTest and live verification instead). Run folders top-to-bottom with the Collection Runner so chained variables (testSku, productCursor, testCartId, testOrderSku1/2) carry over correctly. Prerequisite: config-server, discovery-server, api-gateway, catalog-service, inventory-service, cart-service, pricing-service, order-service, payment-service, and shipping-service all running (plus the Redis container for cart-service and the 3-broker Kafka cluster for order-service/shipping-service) — see README.md.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -15,6 +15,8 @@
     { "key": "pricingServiceUrl", "value": "http://localhost:8085", "type": "string" },
     { "key": "orderServiceUrl", "value": "http://localhost:8086", "type": "string" },
     { "key": "paymentServiceUrl", "value": "http://localhost:8087", "type": "string" },
+    { "key": "shippingServiceUrl", "value": "http://localhost:8088", "type": "string" },
+    { "key": "testShipmentId", "value": "", "type": "string" },
     { "key": "testSku", "value": "", "type": "string" },
     { "key": "createdProductId", "value": "", "type": "string" },
     { "key": "productCursor", "value": "", "type": "string" },
@@ -79,7 +81,7 @@
           }]
         },
         {
-          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, PRICING-SERVICE, ORDER-SERVICE, and PAYMENT-SERVICE",
+          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, PRICING-SERVICE, ORDER-SERVICE, PAYMENT-SERVICE, and SHIPPING-SERVICE",
           "request": {
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
@@ -106,6 +108,9 @@
               "});",
               "pm.test('PAYMENT-SERVICE is registered', () => {",
               "    pm.expect(pm.response.text()).to.include('PAYMENT-SERVICE');",
+              "});",
+              "pm.test('SHIPPING-SERVICE is registered', () => {",
+              "    pm.expect(pm.response.text()).to.include('SHIPPING-SERVICE');",
               "});"
             ]}
           }]
@@ -191,6 +196,21 @@
             "method": "GET",
             "header": [],
             "url": { "raw": "{{paymentServiceUrl}}/actuator/health", "host": ["{{paymentServiceUrl}}"], "path": ["actuator", "health"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Shipping Service - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{shippingServiceUrl}}/actuator/health", "host": ["{{shippingServiceUrl}}"], "path": ["actuator", "health"] }
           },
           "event": [{
             "listen": "test",
@@ -1060,7 +1080,7 @@
           }
         },
         {
-          "name": "Checkout - Success, Full Saga Completes (200)",
+          "name": "Checkout - Success, Payment Charged and Shipment Requested (200)",
           "request": {
             "method": "POST",
             "header": [{ "key": "Content-Type", "value": "application/json" }],
@@ -1076,7 +1096,9 @@
             "script": { "type": "text/javascript", "exec": [
               "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
               "const json = pm.response.json();",
-              "pm.test('Status is COMPLETED', () => pm.expect(json.status).to.eql('COMPLETED'));",
+              "pm.test('Status is PAYMENT_CHARGED — shipment creation is async (Phase 7, docs/adr/0019), not completed synchronously', () => {",
+              "    pm.expect(json.status).to.eql('PAYMENT_CHARGED');",
+              "});",
               "pm.test('Total is 69.95 (2 x 19.99 + 3 x 9.99)', () => {",
               "    pm.expect(json.total).to.eql(69.95);",
               "});",
@@ -1085,7 +1107,7 @@
           }]
         },
         {
-          "name": "Get Order By Id - Found (200)",
+          "name": "Get Order By Id - Found, Still PAYMENT_CHARGED Immediately After Checkout (200)",
           "request": {
             "method": "GET",
             "header": [],
@@ -1096,7 +1118,9 @@
             "script": { "type": "text/javascript", "exec": [
               "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
               "const json = pm.response.json();",
-              "pm.test('Status is COMPLETED', () => pm.expect(json.status).to.eql('COMPLETED'));",
+              "pm.test('Status is PAYMENT_CHARGED (queried immediately — the async shipment round trip has not had time to complete yet)', () => {",
+              "    pm.expect(json.status).to.eql('PAYMENT_CHARGED');",
+              "});",
               "pm.test('Has both line items', () => pm.expect(json.items.length).to.eql(2));",
               "pm.test('Expedited flag was preserved', () => pm.expect(json.expedited).to.be.true);"
             ]}
@@ -1234,7 +1258,7 @@
             "listen": "test",
             "script": { "type": "text/javascript", "exec": [
               "pm.test('Status code is 200 (routed through the gateway)', () => pm.response.to.have.status(200));",
-              "pm.test('Status is COMPLETED', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));"
+              "pm.test('Status is PAYMENT_CHARGED (shipment creation is async)', () => pm.expect(pm.response.json().status).to.eql('PAYMENT_CHARGED'));"
             ]}
           }]
         }
@@ -1333,6 +1357,57 @@
             "script": { "type": "text/javascript", "exec": [
               "pm.test('Status code is 200 (routed through the gateway)', () => pm.response.to.have.status(200));",
               "pm.test('Approved', () => pm.expect(pm.response.json().approved).to.be.true);"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "11. Shipping - Fulfillment (Kafka Listener Retry/DLT)",
+      "description": "Phase 7: shipping-service's HTTP surface — get and cancel (the compensation primitive). Shipments themselves are only ever created asynchronously, by ShipmentRequestListener reacting to a real shipment-requests Kafka message (there is no synchronous 'create shipment' endpoint) — so this folder covers only the not-found paths and gateway routing, which don't depend on a pre-existing shipment. The real create/retry/dead-letter-topic/business-failure-event mechanics are proven with real assertions by ShipmentRequestListenerTest (in shipping-service) and OrderShipmentEventListenerTest (in order-service), and were also verified live end-to-end: a real checkout through order-service, a real Shipment row created by shipping-service, a real SHIPMENT_CREATED event completing the order asynchronously, and — separately — a real simulated-carrier-failure checkout that exhausted retries, landed on shipment-requests.DLT, emitted a SHIPMENT_FAILED event, and was compensated by order-service (inventory released, payment genuinely refunded). See docs/adr/0019.",
+      "item": [
+        {
+          "name": "Get Shipment - Not Found (404)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{shippingServiceUrl}}/api/shipments/999999999", "host": ["{{shippingServiceUrl}}"], "path": ["api", "shipments", "999999999"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 404', () => pm.response.to.have.status(404));"
+            ]}
+          }]
+        },
+        {
+          "name": "Cancel Shipment - Not Found (404)",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": { "raw": "{{shippingServiceUrl}}/api/shipments/999999999/cancel", "host": ["{{shippingServiceUrl}}"], "path": ["api", "shipments", "999999999", "cancel"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 404', () => pm.response.to.have.status(404));"
+            ]}
+          }]
+        },
+        {
+          "name": "Gateway -> shipping-service - Get Shipment (discovery-locator routing)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/shipping-service/api/shipments/999999999",
+              "host": ["{{gatewayUrl}}"], "path": ["shipping-service", "api", "shipments", "999999999"]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 404 (routed through the gateway, then a genuine not-found from shipping-service)', () => pm.response.to.have.status(404));"
             ]}
           }]
         }

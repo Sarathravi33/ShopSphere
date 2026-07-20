@@ -15,6 +15,11 @@ spring:
     open-in-view: false
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
+    consumer:
+      group-id: order-service-test
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     producer:
       # Same durability settings as config-server's order-service.yml — the
       # partitioning test exercises the real producer config, not a relaxed one.
@@ -30,6 +35,10 @@ spring:
 order:
   kafka:
     order-events-topic: order-events
+    shipment-requests-topic: shipment-requests
+    shipment-events-topic: shipment-events
+    shipment-events-listener:
+      concurrency: 3
   outbox:
     # Effectively disabled for tests — long enough that OutboxPoller's @Scheduled
     # method never fires during a test's lifetime, so tests control exactly when

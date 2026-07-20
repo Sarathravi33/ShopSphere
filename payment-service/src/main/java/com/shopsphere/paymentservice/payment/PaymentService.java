@@ -3,7 +3,10 @@ package com.shopsphere.paymentservice.payment;
 import com.shopsphere.paymentservice.fraudcheck.FraudCheckClient;
 import com.shopsphere.paymentservice.gateway.GatewayResult;
 import com.shopsphere.paymentservice.gateway.PaymentGatewayClient;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -55,6 +58,24 @@ public class PaymentService {
                 amount,
                 gatewayResult.approved() ? PaymentStatus.APPROVED : PaymentStatus.DECLINED,
                 gatewayResult.transactionId());
+        return paymentRepository.save(payment);
+    }
+
+    /**
+     * Refunds the most recent approved charge for an order — the Saga's compensation
+     * when a later step (shipment creation, Phase 7) fails after payment already
+     * succeeded. Unlike {@link #charge}, this doesn't need its own resilience wrapping:
+     * CircuitBreaker/Bulkhead (docs/adr/0018) exist to protect the gateway call itself
+     * from cascading failure under load, a concern this internal state transition
+     * doesn't share.
+     *
+     * @throws ResponseStatusException 404 if there's no approved payment for this order
+     */
+    @Transactional
+    public Payment refund(Long orderId) {
+        Payment payment = paymentRepository.findFirstByOrderIdAndStatusOrderByIdDesc(orderId, PaymentStatus.APPROVED)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "No approved payment to refund for order " + orderId));
+        payment.markRefunded();
         return paymentRepository.save(payment);
     }
 

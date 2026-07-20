@@ -43,6 +43,27 @@ public class PaymentClient {
         }
     }
 
+    /**
+     * Refunds the most recent approved charge for an order — the Saga's compensation
+     * (Phase 7) when shipment creation fails after payment already succeeded.
+     *
+     * @throws PaymentNotFoundForRefundException if there's no approved payment for this order (404)
+     */
+    public void refund(Long orderId) {
+        try {
+            restClient.post()
+                    .uri("/api/payments/refund")
+                    .body(new RefundApiRequest(orderId))
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (RestClientResponseException e) {
+            if (e.getStatusCode().value() == 404) {
+                throw new PaymentNotFoundForRefundException(orderId);
+            }
+            throw e;
+        }
+    }
+
     private RuntimeException translate(RestClientResponseException e) {
         HttpStatusCode status = e.getStatusCode();
         if (status.value() == 429) {
@@ -61,5 +82,8 @@ public class PaymentClient {
     }
 
     private record ChargeApiResponse(Long paymentId, boolean approved, String transactionId) {
+    }
+
+    private record RefundApiRequest(Long orderId) {
     }
 }

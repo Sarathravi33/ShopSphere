@@ -1,0 +1,52 @@
+spring:
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_SHIPPING:shipping_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    password: ${POSTGRES_ADMIN_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+  flyway:
+    enabled: true
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
+    consumer:
+      group-id: shipping-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      # Same durability settings as order-service (docs/adr/0015) — shipping-service's
+      # own outbox publishes shipment-events with the same guarantees.
+      acks: all
+      properties:
+        enable.idempotence: true
+        retries: 5
+        retry.backoff.ms: 500
+        max.in.flight.requests.per.connection: 5
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+shipping:
+  kafka:
+    shipment-requests-topic: shipment-requests
+    shipment-events-topic: shipment-events
+    listener:
+      # Matches shipment-requests' partition count (3) — more listener threads than
+      # partitions would just sit idle. See docs/adr/0019.
+      concurrency: 3
+      retry:
+        max-attempts: 3
+        initial-interval-ms: 300
+        multiplier: 2.0
+  outbox:
+    poll-interval-ms: 1000
+
+logging:
+  level:
+    com.shopsphere.shippingservice: debug

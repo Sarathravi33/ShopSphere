@@ -30,6 +30,10 @@ public class OutboxEvent {
     @Column(name = "event_type", nullable = false)
     private String eventType;
 
+    /** Which Kafka topic this row publishes to — {@code order-events}, {@code shipment-requests}, etc. */
+    @Column(nullable = false)
+    private String topic;
+
     /** The Kafka message key — {@code customerId}, so every event for one customer lands on the same partition. */
     @Column(name = "partition_key", nullable = false)
     private String partitionKey;
@@ -47,9 +51,10 @@ public class OutboxEvent {
         // JPA
     }
 
-    public OutboxEvent(Long aggregateId, String eventType, String partitionKey, String payload) {
+    public OutboxEvent(Long aggregateId, String eventType, String topic, String partitionKey, String payload) {
         this.aggregateId = aggregateId;
         this.eventType = eventType;
+        this.topic = topic;
         this.partitionKey = partitionKey;
         this.payload = payload;
         this.createdAt = Instant.now();
@@ -65,6 +70,10 @@ public class OutboxEvent {
 
     public String getEventType() {
         return eventType;
+    }
+
+    public String getTopic() {
+        return topic;
     }
 
     public String getPartitionKey() {

@@ -72,4 +72,8 @@ public class Payment {
     public Instant getCreatedAt() {
         return createdAt;
     }
+
+    public void markRefunded() {
+        this.status = PaymentStatus.REFUNDED;
+    }
 }

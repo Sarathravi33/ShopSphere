@@ -305,6 +305,18 @@ why, not just that the patterns were applied.
 
 ## Phase 7 — Shipping Service
 
+**Status: complete.** Built, 7/7 tests passing, verified live end-to-end — a real
+checkout now returns `PAYMENT_CHARGED` and completes to `COMPLETED` asynchronously a
+moment later via a genuine Kafka round trip (a real `Shipment` row confirmed in
+`shipping_db`), and the failure path was verified live too: a simulated carrier
+outage exhausted retries, landed on the dead-letter-topic, emitted a business-level
+failure event, and order-service compensated — releasing inventory and genuinely
+refunding the payment (confirmed `REFUNDED` in `payment_db`). See
+`implementation_plan.md`'s Phase 7 section and `docs/adr/0019` for what actually
+shipped, including a genuinely-reproduced Kafka test-isolation bug (fixed by giving
+the listener test its own throwaway topic). The prompt below is kept as the
+historical record of what was asked for.
+
 ```
 Read implementation_plan.md §3 Phase 7 — ShopSphere learning project. Implement Phase 7
 (shipping-service) only; order-service's saga already has a stub shipping call to

@@ -235,8 +235,46 @@ being fixed).
   calls and proves `paymentGateway` calls still complete quickly on their own pool.
 
 ### Phase 7 — Shipping Service (`shipping-service`)
+**Status: complete.** Built, tested (7/7 tests passing across shipping-service and
+order-service's new listener test), and verified running live end-to-end: a real
+checkout through order-service now returns `PAYMENT_CHARGED` synchronously, requests
+shipment over Kafka, and completes to `COMPLETED` asynchronously a moment later — a
+real `Shipment` row was confirmed in `shipping_db`. The failure path was verified live
+too: a `SIMULATE-SHIPPING-FAILURE` checkout exhausted shipping-service's retries,
+landed on `shipment-requests.DLT`, emitted a `SHIPMENT_FAILED` event, and
+order-service compensated — releasing inventory and **genuinely refunding the
+payment** (confirmed `REFUNDED` in `payment_db`), with a complete, readable audit
+trail. See docs/adr/0019 for the full design, including a genuinely-reproduced Kafka
+test-isolation bug (a shared, fixed consumer group id across differently-configured
+Spring test contexts let one context's real, unmocked client silently process
+another's test message) fixed by giving `OrderShipmentEventListenerTest` its own
+throwaway topic, the same convention `OrderEventPartitioningTest` established.
 **Concepts:** Distributed Transactions (Saga participant continued), Event Driven Systems (*Kafka Listener Configuration*).
-**Concrete work:** `@KafkaListener` with explicit `concurrency`, custom `ErrorHandler` + retry + dead-letter-topic config; shipment creation as the final saga step, with its own compensation (cancel shipment) wired back into the orchestrator.
+**Concrete work:**
+- **`@KafkaListener` with explicit concurrency, retry, and dead-letter-topic** ✅:
+  `ShipmentRequestListener` consumes `shipment-requests` (concurrency matching its
+  3-partition topic) via a `DefaultErrorHandler` with `ExponentialBackOff`, wired
+  through an explicit `ConcurrentKafkaListenerContainerFactory` bean. Exhausted
+  retries both dead-letter the poison message (`shipment-requests.DLT`, ops-level
+  recovery) **and** emit a distinct `SHIPMENT_FAILED` business event to
+  `shipment-events` — proven as two independently-checked outcomes by
+  `ShipmentRequestListenerTest`, since a DLT publish alone would leave
+  order-service with no way to learn the request failed.
+- **Shipment creation as the (now async) final saga step** ✅: order-service's
+  `OrderSagaOrchestrator.checkout` requests shipment via its transactional outbox
+  (the same atomic pattern as every other step, docs/adr/0015) and returns at
+  `PAYMENT_CHARGED` — shipment creation genuinely happens out-of-band, not a
+  synchronous call standing in for one. `OrderShipmentEventListener` (order-service's
+  own `@KafkaListener`, its first) reacts to shipping-service's eventual outcome.
+- **Compensation wired back into the orchestrator** ✅: `compensateAfterShipmentFailure`
+  releases every reserved line item's inventory (in reverse order, reusing the same
+  logic as every earlier compensation path) **and calls payment-service's new
+  `/api/payments/refund`** — new in this phase, since by the time shipment can fail,
+  payment has already fully succeeded. `shipping-service`'s own `POST
+  /api/shipments/{id}/cancel` is the literal "compensation (cancel shipment)"
+  primitive the concept checklist names — a real, tested endpoint, though this
+  project's own Saga never calls it automatically (a failed shipment *request* never
+  created a shipment to cancel; see docs/adr/0019 for the reasoning).
 
 ### Phase 8 — Notification Service (`notification-service`)
 **Concepts:** Consumer Architecture (*Consumer Groups*, *Consumer Rebalancing*, *Offset Management & Acknowledgements*), Async Processing (*Async Execution*, *Virtual Threads*), Event Driven Systems (*Event Driven Design Principles*).
@@ -286,7 +324,7 @@ docker-compose.yml              ✅ Redis (Phase 2) + 3-broker Kafka KRaft clust
 .env / .env.example / .gitignore ✅
 db/init/01-create-databases.sql ✅ dormant — leftover from the superseded Dockerized-Postgres approach
 docs/
-  adr/                           ✅ 0001-0018 so far (Maven, config-server profile,
+  adr/                           ✅ 0001-0019 so far (Maven, config-server profile,
                                     native Postgres, Eureka self-preservation, Flyway,
                                     keyset pagination, N+1 fix, config-client gap,
                                     inventory concurrency control, SKU admission gate,
@@ -294,7 +332,8 @@ docs/
                                     Kafka replication/durability, Saga orchestration,
                                     transactional outbox + producer config, checkout
                                     executor policy, fulfillment dispatch PriorityQueue,
-                                    CircuitBreaker/Bulkhead tuning)
+                                    CircuitBreaker/Bulkhead tuning, async shipment step
+                                    + Kafka listener error handling)
   system-design.md                    Phase 11
   engineering-practices/debugging-playbook.md   Phase 11
   runbooks/incident-kafka-consumer-lag.md       Phase 11
@@ -307,7 +346,7 @@ inventory-service/              ✅ Phase 3 — built ahead of Phase 2, needs on
 pricing-service/                ✅ Phase 4 — pure computation, no persistence at all
 order-service/                  ✅ Phase 5 — the Saga orchestrator, transactional outbox, and this repo's first Kafka producer
 payment-service/                ✅ Phase 6 — Resilience4j CircuitBreaker + two isolated ThreadPoolBulkheads
-shipping-service/                     Phase 7
+shipping-service/                ✅ Phase 7 — @KafkaListener with retry/backoff/dead-letter-topic, the Saga's first async step
 notification-service/                 Phase 8
 bulk-import-service/                  Phase 9
 batch-service/                        Phase 10

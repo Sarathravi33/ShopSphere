@@ -15,6 +15,13 @@ spring:
 
   kafka:
     bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
+    consumer:
+      # Consumes shipment-events (Phase 7) — order-service's first Kafka consumer,
+      # mirroring shipping-service's own consumer config.
+      group-id: order-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     producer:
       # Durability, not just "fire and forget" — see docs/adr/0013 (topic-level
       # min.insync.replicas) and docs/adr/0015 (this producer config specifically).
@@ -33,6 +40,11 @@ spring:
 order:
   kafka:
     order-events-topic: order-events
+    shipment-requests-topic: shipment-requests
+    shipment-events-topic: shipment-events
+    shipment-events-listener:
+      # Matches shipment-events' partition count (3) — see docs/adr/0019.
+      concurrency: 3
   outbox:
     # How often OutboxPoller checks for unpublished events.
     poll-interval-ms: 1000

@@ -1,0 +1,52 @@
+# Self-contained test config (no config-server dependency) — same pattern as every
+# other service's test resources. Points at the native Postgres shipping_db;
+# POSTGRES_ADMIN_PASSWORD must be set in the environment, no default. Uses the real
+# 3-broker Kafka cluster and the real shipment-requests/shipment-events/
+# shipment-requests.DLT topics — this module's tests prove real Kafka consumer/
+# producer/retry behavior, not a mocked substitute.
+spring:
+  cloud:
+    config:
+      enabled: false
+  datasource:
+    url: jdbc:postgresql://${POSTGRES_HOST:localhost}:${POSTGRES_PORT:5432}/${POSTGRES_DB_SHIPPING:shipping_db}
+    username: ${POSTGRES_ADMIN_USER:shopsphere_admin}
+    password: ${POSTGRES_ADMIN_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
+    consumer:
+      group-id: shipping-service-test
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        retries: 5
+        retry.backoff.ms: 500
+        max.in.flight.requests.per.connection: 5
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+
+shipping:
+  kafka:
+    shipment-requests-topic: shipment-requests
+    shipment-events-topic: shipment-events
+    listener:
+      concurrency: 3
+      retry:
+        # Fast retry so the DLT/failure-event test doesn't wait out production timing.
+        max-attempts: 2
+        initial-interval-ms: 100
+        multiplier: 2.0
+  outbox:
+    poll-interval-ms: 500
+
+eureka:
+  client:
+    enabled: false
