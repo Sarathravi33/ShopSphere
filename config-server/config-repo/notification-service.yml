@@ -1,0 +1,51 @@
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
+    consumer:
+      group-id: notification-service
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        # Cooperative-sticky, not the default (eager range/round-robin) assignor —
+        # see docs/adr/0020 for why this specifically avoids the stop-the-world pause
+        # eager rebalancing causes on every membership change.
+        partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+    listener:
+      # MANUAL_IMMEDIATE: the offset is committed the instant Acknowledgment.acknowledge()
+      # is called, not batched with the next poll — makes the "ack only after the
+      # notification actually sent" guarantee immediate and directly testable. See
+      # docs/adr/0021.
+      ack-mode: manual_immediate
+
+notification:
+  kafka:
+    order-events-topic: order-events
+    listener:
+      # Matches order-events' partition count (6) from Phase 5 — correct for a
+      # SINGLE instance (one thread per partition). Running more than one instance
+      # in this group? Tune this DOWN to (6 / expected-instance-count), e.g. 2 for
+      # 3 instances, or most threads across the fleet sit permanently idle — see
+      # docs/adr/0020, which hit exactly this with 3 instances all left at 6.
+      concurrency: 6
+  idempotency:
+    # How long a processed order's idempotency key survives in Redis — long enough
+    # to outlast any realistic redelivery window (a crashed consumer resuming, a
+    # rebalance reprocessing the tail of a partition) without growing unbounded.
+    ttl: P1D
+  sender:
+    # Simulated downstream latency (email/SMS provider round trip) — real enough to
+    # make the platform-thread-pool vs virtual-thread comparison (docs/adr/0022)
+    # meaningful; a real provider integration is out of scope for this exercise.
+    simulated-latency-ms: 50
+  blast:
+    default-platform-pool-size: 200
+
+logging:
+  level:
+    com.shopsphere.notificationservice: debug

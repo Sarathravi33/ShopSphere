@@ -1,0 +1,40 @@
+# Self-contained test config (no config-server dependency) — same pattern as every
+# other service's test resources. Points at the real Redis container and the real
+# 3-broker Kafka cluster — POSTGRES_ADMIN_PASSWORD isn't needed (no relational DB),
+# but REDIS_HOST/PORT and KAFKA_BOOTSTRAP_SERVERS must be reachable.
+spring:
+  cloud:
+    config:
+      enabled: false
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:29092,localhost:29093,localhost:29094}
+    consumer:
+      group-id: notification-service-test
+      auto-offset-reset: earliest
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      properties:
+        partition.assignment.strategy: org.apache.kafka.clients.consumer.CooperativeStickyAssignor
+    listener:
+      ack-mode: manual_immediate
+
+notification:
+  kafka:
+    order-events-topic: order-events
+    listener:
+      concurrency: 1
+  idempotency:
+    ttl: P1D
+  sender:
+    # Fast for tests — the benchmark test overrides this per-run where it matters.
+    simulated-latency-ms: 10
+  blast:
+    default-platform-pool-size: 50
+
+eureka:
+  client:
+    enabled: false

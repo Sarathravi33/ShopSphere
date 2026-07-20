@@ -6,12 +6,13 @@ concurrency / batch concept, rather than a toy demo. The full concept-to-service
 lives in [implementation_plan.md](implementation_plan.md); this file covers the
 platform itself — what it is, how it's wired, and how to run it.
 
-**Status: Phase 0 (Foundation) complete; Phases 1-7 (catalog-service, cart-service,
-inventory-service, pricing-service, order-service, payment-service, shipping-service)
-complete.** `config-server`, `discovery-server`, `api-gateway`, `catalog-service`,
-`inventory-service`, `cart-service`, `pricing-service`, `order-service`,
-`payment-service`, and `shipping-service` exist, build, and have been verified running
-together end-to-end (10 services + Redis + a 3-broker Kafka cluster, all live). Docker
+**Status: Phase 0 (Foundation) complete; Phases 1-8 (catalog-service, cart-service,
+inventory-service, pricing-service, order-service, payment-service, shipping-service,
+notification-service) complete.** `config-server`, `discovery-server`, `api-gateway`,
+`catalog-service`, `inventory-service`, `cart-service`, `pricing-service`,
+`order-service`, `payment-service`, `shipping-service`, and `notification-service`
+exist, build, and have been verified running together end-to-end (11 services + Redis
++ a 3-broker Kafka cluster, all live). Docker
 Desktop is now installed and working (WSL2 had to be installed manually after the
 Store-based `wsl --install` path repeatedly failed — see the note in §3 if you hit the
 same thing). Phase 3 was originally built ahead of Phase 2 while Docker wasn't
@@ -38,6 +39,23 @@ order-service either completes the order or compensates — releasing inventory 
 now genuinely refunding the payment** — reacting to that report. Proven live end to
 end, including the failure/refund path (see
 [docs/adr/0019](docs/adr/0019-async-shipment-step-and-kafka-listener-error-handling.md)).
+**Phase 8** added `notification-service`: an independent consumer group reacting to
+`order-events` **by choreography**, not orchestration — order-service has no idea it
+exists (see [docs/adr/0023](docs/adr/0023-choreography-for-notification-service.md)).
+It uses `CooperativeStickyAssignor` (no stop-the-world rebalance pause) and manual
+acknowledgement gated on a genuine send, backed by a Redis `SETNX`-style idempotency
+claim so a redelivered message never double-sends (see
+[docs/adr/0021](docs/adr/0021-manual-ack-and-redis-backed-notification-idempotency.md)).
+The 3-instance consumer-group rebalance was proven live — including a real
+misconfiguration caught along the way (`concurrency=6` per instance, correct for one
+instance but starving two of three instances of any partition once run at scale) and
+its fix, plus a real kill-one-instance exercise showing the survivors picking up the
+dead instance's partitions from their last committed offset (see
+[docs/adr/0020](docs/adr/0020-notification-consumer-group-and-cooperative-sticky-rebalancing.md)).
+A `MarketingBlastService` benchmarks Java 21 virtual threads against a bounded
+platform-thread pool on real, measured numbers (~3x faster for a 5000-subscriber,
+I/O-bound fan-out — see
+[docs/adr/0022](docs/adr/0022-virtual-threads-vs-platform-thread-pool-for-marketing-blast.md)).
 
 > **This file is updated after every phase is implemented.** If you're reading this to
 > understand "what currently exists and runs," this section and §3/§4 below are the
@@ -79,14 +97,15 @@ end, including the failure/refund path (see
                       ┌─────┴──────┐
                       ▼            ▼
             notification-service  batch-service (Spring Batch, event-triggered)
-                 (Phase 8)              ▲          (Phase 10)
-                                  bulk-import-service (Phase 9)
+              ✅ (Phase 8,               ▲          (Phase 10)
+               choreography)      bulk-import-service (Phase 9)
 ```
 
 Every box other than config-server/discovery-server/api-gateway is its own deployable
-Spring Boot module with its own Postgres database (except `cart-service`, which uses
-Redis, and `pricing-service`/`notification-service`, which are stateless — pricing is
-pure computation given the inputs in each request, nothing to persist). See
+Spring Boot module with its own Postgres database (except `cart-service` and
+`notification-service`, which use Redis instead — no relational DB — and
+`pricing-service`, which is stateless: pure computation given the inputs in each
+request, nothing to persist). See
 [implementation_plan.md §2](implementation_plan.md#2-service-map) for the full picture
 and §3 for the phase-by-phase build order.
 
@@ -102,8 +121,9 @@ needs to know which service owns which path.
 
 - **OS:** Windows 11, developed and run locally (no CI/cloud deployment target — this
   is a learning project, not a shipped product).
-- **Java 21** (LTS) — required specifically for virtual threads used later
-  (notification-service, Phase 8).
+- **Java 21** (LTS) — required specifically for virtual threads, used in Phase 8
+  (`notification-service`'s `MarketingBlastService` — see
+  [docs/adr/0022](docs/adr/0022-virtual-threads-vs-platform-thread-pool-for-marketing-blast.md)).
 - **Spring Boot 3.2.5**, **Spring Cloud 2023.0.3** — pinned in the parent `pom.xml`;
   every module inherits these, don't override per-module.
 - **Maven** multi-module build (not Gradle) — a deliberate, simple choice; see root
@@ -240,6 +260,26 @@ needs to know which service owns which path.
   uses a dedicated throwaway topic instead (created/deleted per test run, same
   convention as `OrderEventPartitioningTest`) — genuinely reproduced, not a
   hypothetical; see docs/adr/0019.
+- **notification-service's `notification.kafka.listener.concurrency` defaults to `6`
+  (matching `order-events`' partition count) — correct for a single instance, wrong
+  once you run more than one.** Running N instances in the same consumer group needs
+  `concurrency` tuned down to `6 / N`, or most listener threads across the fleet sit
+  permanently idle. Genuinely hit this running 3 instances all left at `6`: all 6
+  partitions landed on the first-started instance, and the other two never got any —
+  not a bug, just 18 competing consumers for 6 partitions. See
+  [docs/adr/0020](docs/adr/0020-notification-consumer-group-and-cooperative-sticky-rebalancing.md).
+- **A `kafka-consumer-groups.sh --describe`'s `CLIENT-ID` column is not unique across
+  instances sharing a consumer group** — each JVM numbers its own listener threads
+  starting from 1 independently, so `consumer-notification-service-1` from instance A
+  looks identical to instance B's own thread of the same name. Only the full
+  `memberId` (client-id + broker-assigned UUID) or each instance's own log actually
+  distinguishes them. See docs/adr/0020.
+- **notification-service's customer-facing send and its "ops channel" ping are two
+  separate notifications with different guarantees, not one send done two ways** — the
+  customer email is synchronous and gates the Kafka ack (idempotent via a Redis
+  `SETNX`-style claim); the ops-channel ping is `@Async` fire-and-forget on Spring's
+  plain default executor and is not part of the ack/idempotency guarantee at all. See
+  [docs/adr/0021](docs/adr/0021-manual-ack-and-redis-backed-notification-idempotency.md).
 - **If `wsl --install` fails with a generic "Catastrophic failure"**: on this machine
   that meant the Microsoft Store / app-package pipeline `wsl --install` depends on was
   broken, not the underlying Windows features. Fix: enable the two required features
@@ -333,7 +373,7 @@ needs to know which service owns which path.
    This should complete without errors and produce a runnable jar under
    `<module>/target/` for each of `config-server`, `discovery-server`, `api-gateway`,
    `catalog-service`, `inventory-service`, `cart-service`, `pricing-service`,
-   `order-service`, `payment-service`, `shipping-service`.
+   `order-service`, `payment-service`, `shipping-service`, `notification-service`.
 
    To run catalog-service's or inventory-service's tests (both hit the real native
    Postgres install, no mocks/Testcontainers — see `scripts.md`), the Postgres env
@@ -363,6 +403,10 @@ needs to know which service owns which path.
    (same reasoning as order-service — its listener tests produce/consume against the
    real cluster, including a real dead-letter-topic): `docker compose up -d kafka-1
    kafka-2 kafka-3 && set -a && source .env && set +a && mvn -pl shipping-service test`.
+
+   notification-service's tests need Redis *and* the Kafka cluster up — no Postgres env
+   vars needed at all (no relational DB): `docker compose up -d redis kafka-1 kafka-2
+   kafka-3 && mvn -pl notification-service test`.
 
 ---
 
@@ -469,6 +513,19 @@ set -a && source ../.env && set +a && java -jar target/shipping-service-0.1.0-SN
 Verify: `curl http://localhost:8088/actuator/health` → `{"status":"UP"}`. Flyway runs
 `V1__init_shipping_schema.sql` on first start, creating `shipments`/
 `shipment_outbox_event` in `shipping_db`.
+
+```
+# 11. Notification service — new terminal, from repo root. Needs Redis (started in
+# step 6) and the Kafka cluster (started in step 8) — no Postgres env vars at all.
+cd notification-service
+java -jar target/notification-service-0.1.0-SNAPSHOT.jar
+```
+Verify: `curl http://localhost:8089/actuator/health` → `{"status":"UP"}`. No Flyway —
+notification-service has no relational database. To run more than one instance in the
+same consumer group (the live rebalance exercise, see docs/adr/0020), start additional
+instances with `--server.port=<other-port>
+--notification.kafka.listener.concurrency=<6 / instance-count>` — leaving concurrency
+at its single-instance default of 6 starves every instance but the first.
 
 To stop everything, `Ctrl+C` each terminal (or `pkill -f <jar-name>`). Redis and Kafka
 are fine to leave running (`docker compose down` to stop them if you want to — note
@@ -601,13 +658,31 @@ event — proving the DLT publish alone isn't what drives order-service's compen
 — see docs/adr/0019. Run it with: `docker compose up -d kafka-1 kafka-2 kafka-3 &&
 set -a && source .env && set +a && mvn -pl shipping-service test`.
 
+Notification (there's no synchronous "send notification" endpoint either —
+notification-service reacts to real `order-events` messages by choreography, see the
+Order checkout example above; these two endpoints are introspection and a standalone
+demo):
+```
+curl http://localhost:8089/api/notifications/recent
+curl -X POST http://localhost:8089/api/notifications/marketing-blast -H "Content-Type: application/json" -d '{"subscriberCount": 5000, "executor": "VIRTUAL"}'
+curl -X POST http://localhost:8089/api/notifications/marketing-blast -H "Content-Type: application/json" -d '{"subscriberCount": 5000, "executor": "PLATFORM"}'
+```
+Compare the two blast calls' wall-clock time by hand if you like, but the real,
+repeatable proof (~3x speedup for virtual threads on this I/O-bound fan-out, run 3
+times to confirm) is `MarketingBlastBenchmarkTest` — see docs/adr/0022. The idempotent
+consume-and-send path (redelivery doesn't double-send) and the real Kafka round trip
+are proven by `NotificationServiceIdempotencyTest` and
+`OrderEventNotificationListenerTest` — see docs/adr/0021. Run them with:
+`docker compose up -d redis kafka-1 kafka-2 kafka-3 && mvn -pl notification-service
+test`.
+
 ### API documentation (Swagger / OpenAPI)
 
 catalog-service, inventory-service, cart-service, pricing-service, order-service,
-payment-service, and shipping-service each serve a generated OpenAPI 3 spec — nothing
-hand-maintained separately; it's built from the `@Tag`/`@Operation`/`@Schema`
-annotations on the controllers/DTOs, so it can't drift out of sync with the actual
-code the way a hand-written spec can.
+payment-service, shipping-service, and notification-service each serve a generated
+OpenAPI 3 spec — nothing hand-maintained separately; it's built from the
+`@Tag`/`@Operation`/`@Schema` annotations on the controllers/DTOs, so it can't drift
+out of sync with the actual code the way a hand-written spec can.
 
 - Catalog Swagger UI: http://localhost:8082/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Inventory Swagger UI: http://localhost:8084/swagger-ui/index.html (spec: `/v3/api-docs`)
@@ -616,12 +691,13 @@ code the way a hand-written spec can.
 - Order Swagger UI: http://localhost:8086/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Payment Swagger UI: http://localhost:8087/swagger-ui/index.html (spec: `/v3/api-docs`)
 - Shipping Swagger UI: http://localhost:8088/swagger-ui/index.html (spec: `/v3/api-docs`)
+- Notification Swagger UI: http://localhost:8089/swagger-ui/index.html (spec: `/v3/api-docs`)
 
 ### Postman collection
 
 [postman/ShopSphere.postman_collection.json](postman/ShopSphere.postman_collection.json)
 (+ [postman/ShopSphere.postman_environment.json](postman/ShopSphere.postman_environment.json))
-covers every HTTP scenario all seven domain services currently support — infra health
+covers every HTTP scenario all eight domain services currently support — infra health
 checks, product create (success/duplicate-409/validation-400), search with each
 filter, keyset pagination across two pages (chained via a captured `nextCursor`),
 get-by-sku (found/404), the demo-order endpoint (seeded/404), inventory
@@ -636,10 +712,15 @@ validation-400 — deliberately not the CircuitBreaker/Bulkhead thresholds thems
 which live in payment-service's own tests instead, see below), shipping-service's
 HTTP surface (not-found paths and gateway routing — shipment creation itself is
 Kafka-driven, not a synchronous endpoint, so it's proven by
-`ShipmentRequestListenerTest`/`OrderShipmentEventListenerTest` instead), and requests
-routed through the gateway's discovery-locator for all seven services. Every request
-has real `pm.test` assertions, not just a saved call — import both files into
-Postman, or run headlessly with [Newman](https://github.com/postmanlabs/newman):
+`ShipmentRequestListenerTest`/`OrderShipmentEventListenerTest` instead),
+notification-service's HTTP surface (recent-sends introspection, the marketing-blast
+demo for both executor types, validation-400 — the actual consume/idempotency/
+rebalance mechanics are Kafka-driven and proven by
+`NotificationServiceIdempotencyTest`/`OrderEventNotificationListenerTest` instead, see
+below), and requests routed through the gateway's discovery-locator for all eight
+services. Every request has real `pm.test` assertions, not just a saved call — import
+both files into Postman, or run headlessly with
+[Newman](https://github.com/postmanlabs/newman):
 
 ```
 npx newman run postman/ShopSphere.postman_collection.json -e postman/ShopSphere.postman_environment.json
@@ -647,18 +728,22 @@ npx newman run postman/ShopSphere.postman_collection.json -e postman/ShopSphere.
 
 Run folders top-to-bottom (or use the Collection Runner) — a few requests chain
 variables from the one before (`testSku`, `productCursor`, `testInventorySku`,
-`testCartId`, `testOrderSku1`/`testOrderSku2`, `checkoutOrderId`). All ten services
+`testCartId`, `testOrderSku1`/`testOrderSku2`, `checkoutOrderId`). All eleven services
 (plus Redis and the 3-broker Kafka cluster) must be running first (§5) — give Eureka a
 moment after starting the last service before running the collection; hitting it
 immediately after a service reports healthy can catch registration/route-table
-propagation still in flight (harmless, just re-run). The whole collection (68
-requests, 105 assertions) has been run against this exact stack and passes cleanly.
+propagation still in flight (harmless, just re-run). The Notification folder (5
+requests, 9 assertions) has been run headlessly against a live gateway +
+notification-service and passes cleanly; the full collection was previously verified
+end-to-end at 68 requests/105 assertions before Phase 8 added the Notification folder.
 (Every service's actual *concurrency*/*resilience*/*async* correctness isn't and can't
 be meaningfully tested via Postman's single-threaded, stateless-between-runs requests —
 that's what the respective `*ConcurrencyTest`/`*ThroughputTest`/
 `OrderSagaOrchestratorTest`/`PaymentGatewayCircuitBreakerTest`/
 `PaymentGatewayBulkheadIsolationTest`/`ShipmentRequestListenerTest`/
-`OrderShipmentEventListenerTest`-family classes are for, see above.)
+`OrderShipmentEventListenerTest`/`NotificationServiceIdempotencyTest`/
+`OrderEventNotificationListenerTest`/`MarketingBlastBenchmarkTest`-family classes are
+for, see above.)
 
 ---
 
@@ -692,5 +777,9 @@ that's what the respective `*ConcurrencyTest`/`*ThroughputTest`/
   [0015 (transactional outbox + producer config)](docs/adr/0015-transactional-outbox-and-producer-config.md),
   [0016 (checkout executor policy)](docs/adr/0016-checkout-executor-policy.md),
   [0017 (fulfillment dispatch PriorityQueue)](docs/adr/0017-fulfillment-dispatch-priority-queue.md),
-  [0018 (CircuitBreaker/Bulkhead tuning)](docs/adr/0018-circuit-breaker-bulkhead-tuning.md), and
-  [0019 (async shipment step + Kafka listener error handling)](docs/adr/0019-async-shipment-step-and-kafka-listener-error-handling.md)
+  [0018 (CircuitBreaker/Bulkhead tuning)](docs/adr/0018-circuit-breaker-bulkhead-tuning.md),
+  [0019 (async shipment step + Kafka listener error handling)](docs/adr/0019-async-shipment-step-and-kafka-listener-error-handling.md),
+  [0020 (consumer group + cooperative-sticky rebalancing)](docs/adr/0020-notification-consumer-group-and-cooperative-sticky-rebalancing.md),
+  [0021 (manual ack + Redis-backed idempotency)](docs/adr/0021-manual-ack-and-redis-backed-notification-idempotency.md),
+  [0022 (virtual threads vs platform thread pool)](docs/adr/0022-virtual-threads-vs-platform-thread-pool-for-marketing-blast.md), and
+  [0023 (choreography for notification-service)](docs/adr/0023-choreography-for-notification-service.md)

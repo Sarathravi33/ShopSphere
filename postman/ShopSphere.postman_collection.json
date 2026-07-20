@@ -81,7 +81,7 @@
           }]
         },
         {
-          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, PRICING-SERVICE, ORDER-SERVICE, PAYMENT-SERVICE, and SHIPPING-SERVICE",
+          "name": "Discovery Server - Registered Apps Include CATALOG-SERVICE, INVENTORY-SERVICE, CART-SERVICE, PRICING-SERVICE, ORDER-SERVICE, PAYMENT-SERVICE, SHIPPING-SERVICE, and NOTIFICATION-SERVICE",
           "request": {
             "method": "GET",
             "header": [{ "key": "Accept", "value": "application/json" }],
@@ -111,6 +111,9 @@
               "});",
               "pm.test('SHIPPING-SERVICE is registered', () => {",
               "    pm.expect(pm.response.text()).to.include('SHIPPING-SERVICE');",
+              "});",
+              "pm.test('NOTIFICATION-SERVICE is registered', () => {",
+              "    pm.expect(pm.response.text()).to.include('NOTIFICATION-SERVICE');",
               "});"
             ]}
           }]
@@ -211,6 +214,21 @@
             "method": "GET",
             "header": [],
             "url": { "raw": "{{shippingServiceUrl}}/actuator/health", "host": ["{{shippingServiceUrl}}"], "path": ["actuator", "health"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Status is UP', () => pm.expect(pm.response.json().status).to.eql('UP'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Notification Service - Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{notificationServiceUrl}}/actuator/health", "host": ["{{notificationServiceUrl}}"], "path": ["actuator", "health"] }
           },
           "event": [{
             "listen": "test",
@@ -1408,6 +1426,92 @@
             "listen": "test",
             "script": { "type": "text/javascript", "exec": [
               "pm.test('Status code is 404 (routed through the gateway, then a genuine not-found from shipping-service)', () => pm.response.to.have.status(404));"
+            ]}
+          }]
+        }
+      ]
+    },
+    {
+      "name": "12. Notification - Order Confirmation & Marketing Blast (Choreography)",
+      "description": "Phase 8: notification-service subscribes to order-events independently and by choreography (docs/adr/0023) — order-service has no idea it exists. There is no synchronous 'send notification' endpoint; the real consume-and-send path is proven with real assertions by NotificationServiceIdempotencyTest (redelivery does not double-send, docs/adr/0021) and OrderEventNotificationListenerTest (real Kafka round trip), and the 3-instance consumer-group rebalance (cooperative-sticky assignment, docs/adr/0020) was verified live by killing one of three running instances and observing the surviving two pick up its orphaned partitions from their last committed offsets. This folder covers the HTTP-visible surface: the recent-sends introspection view and the marketing-blast fan-out demo (platform-thread pool vs virtual threads, docs/adr/0022 — the real measured numbers live in MarketingBlastBenchmarkTest, this just makes the same comparison hittable over HTTP).",
+      "item": [
+        {
+          "name": "Recent Notifications - Empty Or Populated (200)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": { "raw": "{{notificationServiceUrl}}/api/notifications/recent", "host": ["{{notificationServiceUrl}}"], "path": ["api", "notifications", "recent"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('Response is an array', () => pm.expect(Array.isArray(pm.response.json())).to.be.true);"
+            ]}
+          }]
+        },
+        {
+          "name": "Marketing Blast - Virtual Threads (200)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"subscriberCount\": 500,\n  \"executor\": \"VIRTUAL\"\n}" },
+            "url": { "raw": "{{notificationServiceUrl}}/api/notifications/marketing-blast", "host": ["{{notificationServiceUrl}}"], "path": ["api", "notifications", "marketing-blast"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('executorType is VIRTUAL', () => pm.expect(pm.response.json().executorType).to.eql('VIRTUAL'));",
+              "pm.test('subscriberCount echoed back', () => pm.expect(pm.response.json().subscriberCount).to.eql(500));"
+            ]}
+          }]
+        },
+        {
+          "name": "Marketing Blast - Platform Thread Pool (200)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"subscriberCount\": 500,\n  \"executor\": \"PLATFORM\"\n}" },
+            "url": { "raw": "{{notificationServiceUrl}}/api/notifications/marketing-blast", "host": ["{{notificationServiceUrl}}"], "path": ["api", "notifications", "marketing-blast"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200', () => pm.response.to.have.status(200));",
+              "pm.test('executorType is PLATFORM', () => pm.expect(pm.response.json().executorType).to.eql('PLATFORM'));"
+            ]}
+          }]
+        },
+        {
+          "name": "Marketing Blast - Validation Error, subscriberCount too high (400)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"subscriberCount\": 999999,\n  \"executor\": \"VIRTUAL\"\n}" },
+            "url": { "raw": "{{notificationServiceUrl}}/api/notifications/marketing-blast", "host": ["{{notificationServiceUrl}}"], "path": ["api", "notifications", "marketing-blast"] }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 400', () => pm.response.to.have.status(400));"
+            ]}
+          }]
+        },
+        {
+          "name": "Gateway -> notification-service - Recent Notifications (discovery-locator routing)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{gatewayUrl}}/notification-service/api/notifications/recent",
+              "host": ["{{gatewayUrl}}"], "path": ["notification-service", "api", "notifications", "recent"]
+            }
+          },
+          "event": [{
+            "listen": "test",
+            "script": { "type": "text/javascript", "exec": [
+              "pm.test('Status code is 200 (routed through the gateway to notification-service)', () => pm.response.to.have.status(200));"
             ]}
           }]
         }

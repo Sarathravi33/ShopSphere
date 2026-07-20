@@ -338,6 +338,23 @@ docs/adr/0011-kafka-listener-error-handling.md.
 
 ## Phase 8 — Notification Service
 
+**Status: complete.** Built, all tests passing (idempotency, real Kafka round trip,
+virtual-threads-vs-platform-pool benchmark), verified live end-to-end — 3 real JVM
+instances run in the same consumer group, a genuine misconfiguration was caught and
+fixed along the way (`concurrency=6` per instance starves 2 of 3 instances once run at
+scale; the fix is sizing it to `partitions / instance count`), and a real
+kill-one-instance exercise showed `CooperativeStickyAssignor` redistribute the dead
+instance's partitions to the survivors from their last committed offset — no data
+loss, no re-processing. The virtual-thread benchmark ran 3 times for a 5000-subscriber
+I/O-bound fan-out and consistently showed a ~2.7-3.1x speedup over a bounded
+200-thread platform pool. See `implementation_plan.md`'s Phase 8 section and
+`docs/adr/0020` (consumer group/rebalancing), `docs/adr/0021` (manual ack + Redis
+idempotency), `docs/adr/0022` (virtual threads benchmark), and `docs/adr/0023`
+(choreography vs orchestration) for what actually shipped — the ADR numbers ended up
+0020-0023, not the 0012-0014 the prompt below guessed at, since Phases 5-7 claimed more
+ADR numbers than expected by the time this phase started. The prompt below is kept as
+the historical record of what was asked for.
+
 ```
 Read implementation_plan.md §3 Phase 8 — ShopSphere learning project. Implement Phase 8
 (notification-service) only; prior phases already exist and are producing the events

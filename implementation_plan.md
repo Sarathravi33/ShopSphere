@@ -29,7 +29,7 @@ Concepts that are JDK/broker *internals* rather than app-level implementation ch
 | Build | Maven multi-module (single parent `pom.xml`; see [Phase 0 ADR 0001](docs/adr/0001-maven-multi-module-build.md)) |
 | Observability | Micrometer + Prometheus + Grafana, structured logging |
 
-**Local dev credentials & DB topology:** PostgreSQL runs on the developer's **native local install** (port `5432`), not in Docker — see `scripts.md` for the setup/verification scripts and `docs/adr/0003-postgres-native-install-for-local-dev.md` for why. It holds one database per service (`catalog_db`, `pricing_db`, `inventory_db`, `order_db`, `payment_db`, `shipping_db`, `batch_db`) under one shared admin login (`shopsphere_admin`). `cart-service` uses Redis only; `notification-service` is stateless (Kafka-only) — neither needs a database. Credentials live in a git-ignored `.env` at the repo root (copy `.env.example` to `.env` and fill in real values — never commit `.env`); nothing in this plan, any ADR, or any `application.yml` should ever contain a literal password.
+**Local dev credentials & DB topology:** PostgreSQL runs on the developer's **native local install** (port `5432`), not in Docker — see `scripts.md` for the setup/verification scripts and `docs/adr/0003-postgres-native-install-for-local-dev.md` for why. It holds one database per service (`catalog_db`, `pricing_db`, `inventory_db`, `order_db`, `payment_db`, `shipping_db`, `batch_db`) under one shared admin login (`shopsphere_admin`). `cart-service` and `notification-service` use Redis only — neither needs a database. Credentials live in a git-ignored `.env` at the repo root (copy `.env.example` to `.env` and fill in real values — never commit `.env`); nothing in this plan, any ADR, or any `application.yml` should ever contain a literal password.
 
 `docker-compose.yml` now runs Redis (added Phase 2, for cart-service) and a 3-broker Kafka KRaft cluster (added Phase 5, for order-service's transactional outbox — `apache/kafka:3.7.0`, no ZooKeeper, no persistent volumes). `db/init/01-create-databases.sql` is a dormant leftover from an earlier Dockerized-Postgres approach that was superseded by the native install before any real work depended on it — harmless to keep in case Docker Postgres is ever reintroduced, but not part of the current setup path (see README.md for the current setup path).
 
@@ -324,7 +324,7 @@ docker-compose.yml              ✅ Redis (Phase 2) + 3-broker Kafka KRaft clust
 .env / .env.example / .gitignore ✅
 db/init/01-create-databases.sql ✅ dormant — leftover from the superseded Dockerized-Postgres approach
 docs/
-  adr/                           ✅ 0001-0019 so far (Maven, config-server profile,
+  adr/                           ✅ 0001-0023 so far (Maven, config-server profile,
                                     native Postgres, Eureka self-preservation, Flyway,
                                     keyset pagination, N+1 fix, config-client gap,
                                     inventory concurrency control, SKU admission gate,
@@ -333,7 +333,11 @@ docs/
                                     transactional outbox + producer config, checkout
                                     executor policy, fulfillment dispatch PriorityQueue,
                                     CircuitBreaker/Bulkhead tuning, async shipment step
-                                    + Kafka listener error handling)
+                                    + Kafka listener error handling, notification
+                                    consumer group + cooperative-sticky rebalancing,
+                                    manual ack + Redis-backed idempotency, virtual
+                                    threads vs platform thread pool, choreography for
+                                    notification-service)
   system-design.md                    Phase 11
   engineering-practices/debugging-playbook.md   Phase 11
   runbooks/incident-kafka-consumer-lag.md       Phase 11
@@ -347,7 +351,7 @@ pricing-service/                ✅ Phase 4 — pure computation, no persistence
 order-service/                  ✅ Phase 5 — the Saga orchestrator, transactional outbox, and this repo's first Kafka producer
 payment-service/                ✅ Phase 6 — Resilience4j CircuitBreaker + two isolated ThreadPoolBulkheads
 shipping-service/                ✅ Phase 7 — @KafkaListener with retry/backoff/dead-letter-topic, the Saga's first async step
-notification-service/                 Phase 8
+notification-service/           ✅ Phase 8 — independent choreography consumer, cooperative-sticky rebalancing, Redis idempotency, virtual threads
 bulk-import-service/                  Phase 9
 batch-service/                        Phase 10
 concepts.md                     ✅
