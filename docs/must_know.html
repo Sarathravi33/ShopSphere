@@ -1,0 +1,836 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Senior/Architect Must-Know Q&A</title>
+<style>
+  :root {
+    --bg: #ffffff;
+    --fg: #1b1f23;
+    --muted: #5b6570;
+    --card: #f6f8fa;
+    --border: #e2e6ea;
+    --accent: #1f6feb;
+    --q: #a1260d;
+    --a-border: #1f6feb;
+    --code-bg: #eef1f4;
+    --mark-bg: #fff1a8;
+    --mark-fg: #1b1f23;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0d1117;
+      --fg: #e6edf3;
+      --muted: #9aa7b2;
+      --card: #161b22;
+      --border: #2a313a;
+      --accent: #58a6ff;
+      --q: #ff9e8f;
+      --a-border: #58a6ff;
+      --code-bg: #1c232b;
+      --mark-bg: #6b5300;
+      --mark-fg: #fff3c4;
+    }
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background: var(--bg);
+    color: var(--fg);
+    line-height: 1.55;
+  }
+  .wrap {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 2rem 1.25rem 5rem;
+  }
+  header h1 {
+    font-size: 1.7rem;
+    margin: 0 0 0.25rem;
+  }
+  header p {
+    color: var(--muted);
+    margin: 0 0 1.5rem;
+    font-size: 0.95rem;
+  }
+  nav.toc {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1rem 1.25rem;
+    margin-bottom: 2.5rem;
+  }
+  nav.toc h2 {
+    font-size: 1rem;
+    margin: 0 0 0.75rem;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  nav.toc .cat-group {
+    margin-bottom: 0.9rem;
+  }
+  nav.toc .cat-title {
+    font-weight: 600;
+    font-size: 0.92rem;
+    margin-bottom: 0.3rem;
+  }
+  nav.toc ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem 0.8rem;
+  }
+  nav.toc a {
+    color: var(--accent);
+    text-decoration: none;
+    font-size: 0.88rem;
+    white-space: nowrap;
+  }
+  nav.toc a:hover { text-decoration: underline; }
+
+  section.category {
+    margin-bottom: 2.5rem;
+  }
+  section.category > h2 {
+    font-size: 1.3rem;
+    border-bottom: 2px solid var(--accent);
+    padding-bottom: 0.35rem;
+    margin-bottom: 1.1rem;
+  }
+  article.topic {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1rem 1.25rem 1.1rem;
+    margin-bottom: 1rem;
+    scroll-margin-top: 1rem;
+  }
+  article.topic h3 {
+    font-size: 1.02rem;
+    margin: 0 0 0.6rem;
+  }
+  p.q {
+    font-weight: 600;
+    color: var(--q);
+    margin: 0 0 0.5rem;
+  }
+  p.q::before { content: "Q: "; }
+  p.a {
+    margin: 0;
+    padding-left: 0.9rem;
+    border-left: 3px solid var(--a-border);
+  }
+  p.a::before { content: "A: "; font-weight: 600; }
+  code {
+    background: var(--code-bg);
+    padding: 0.1rem 0.35rem;
+    border-radius: 4px;
+    font-size: 0.9em;
+  }
+  mark {
+    background: var(--mark-bg);
+    color: var(--mark-fg);
+    padding: 0.02rem 0.25rem;
+    border-radius: 3px;
+    font-weight: 600;
+  }
+  a.top {
+    display: inline-block;
+    margin-top: 0.5rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+    text-decoration: none;
+  }
+  a.top:hover { color: var(--accent); }
+  @media print {
+    nav.toc { display: none; }
+    article.topic { break-inside: avoid; border: 1px solid #ccc; }
+    a.top { display: none; }
+    a.scroll-top-btn { display: none; }
+  }
+  a.scroll-top-btn {
+    position: fixed;
+    bottom: 1.5rem;
+    right: 1.5rem;
+    width: 3rem;
+    height: 3rem;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    font-size: 1.4rem;
+    line-height: 1;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+    z-index: 100;
+  }
+  a.scroll-top-btn:hover { opacity: 0.85; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>Senior / Architect Must-Know Q&amp;A</h1>
+  <p>Fundamentals every 15-year architect should have cold — basic-to-expert must-know facts across the same topic list as the interview Q&amp;A doc, with no question overlap. Companion to <code>interview-qa.html</code>.</p>
+</header>
+
+<nav class="toc" id="top">
+  <h2>Contents</h2>
+
+  <div class="cat-group">
+    <div class="cat-title">Consumer Architecture</div>
+    <ul>
+      <li><a href="#consumer-groups">Consumer Groups</a></li>
+      <li><a href="#consumer-rebalancing">Consumer Rebalancing</a></li>
+      <li><a href="#offset-management">Offset Management &amp; Acknowledgements</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Producer Architecture</div>
+    <ul>
+      <li><a href="#producer-acks">Producer Acks &amp; Durability</a></li>
+      <li><a href="#replication">Replication, Leader/Follower</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Event Driven Systems</div>
+    <ul>
+      <li><a href="#ordering-partitioning">Ordering &amp; Partitioning</a></li>
+      <li><a href="#kafka-listener-config">Kafka Listener Configuration</a></li>
+      <li><a href="#event-driven-principles">Event Driven Design Principles</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Spring Core</div>
+    <ul>
+      <li><a href="#conditional-beans">Conditional Beans</a></li>
+      <li><a href="#profiles-config">Profiles &amp; Configuration</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Spring Cloud</div>
+    <ul><li><a href="#config-server">Config Server</a></li></ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Resilience</div>
+    <ul>
+      <li><a href="#circuit-breaker">Circuit Breaker</a></li>
+      <li><a href="#bulkhead">Bulkhead Pattern</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Distributed Transactions</div>
+    <ul>
+      <li><a href="#saga-pattern">Saga Pattern</a></li>
+      <li><a href="#compensating-transactions">Compensating Transactions</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Async Processing</div>
+    <ul>
+      <li><a href="#async-execution">Async Execution</a></li>
+      <li><a href="#virtual-threads">Virtual Threads</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Transactions</div>
+    <ul>
+      <li><a href="#isolation-levels">Isolation Levels</a></li>
+      <li><a href="#dirty-reads">Dirty Reads</a></li>
+      <li><a href="#propagation">Propagation (REQUIRED/REQUIRES_NEW)</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Data Consistency</div>
+    <ul><li><a href="#db-messaging-atomicity">DB + Messaging Atomicity</a></li></ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">JPA/Hibernate</div>
+    <ul>
+      <li><a href="#custom-queries">Custom Queries</a></li>
+      <li><a href="#n-plus-one">N+1 Problem</a></li>
+      <li><a href="#fetch-strategies">Fetch Strategies</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Database Design</div>
+    <ul><li><a href="#pagination">Pagination</a></li></ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Thread Safety</div>
+    <ul>
+      <li><a href="#synchronization">Synchronization</a></li>
+      <li><a href="#reentrantlock">ReentrantLock</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Thread Pools</div>
+    <ul>
+      <li><a href="#executorservice">ExecutorService</a></li>
+      <li><a href="#rejection-policies">Rejection Policies</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Concurrency Design</div>
+    <ul>
+      <li><a href="#shared-resources">Shared Resources</a></li>
+      <li><a href="#concurrent-programming">Concurrent Programming</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Batch Architecture</div>
+    <ul><li><a href="#job-step-reader-writer">Job/Step/Reader/Processor/Writer</a></li></ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Batch Processing</div>
+    <ul>
+      <li><a href="#chunk-processing">Chunk Processing</a></li>
+      <li><a href="#batch-transactions">Transaction Management</a></li>
+      <li><a href="#batch-partitioning">Partitioning</a></li>
+      <li><a href="#parallel-processing">Parallel Processing</a></li>
+      <li><a href="#large-volume-updates">Large Volume Updates</a></li>
+      <li><a href="#event-driven-batch">Event Driven Batch</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Collections</div>
+    <ul>
+      <li><a href="#hashmap-internals">HashMap Internals</a></li>
+      <li><a href="#collision-handling">Collision Handling</a></li>
+      <li><a href="#concurrenthashmap">ConcurrentHashMap</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Data Structures</div>
+    <ul><li><a href="#choosing-right-ds">Choosing the Right DS</a></li></ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">Behavioral / Structural Patterns</div>
+    <ul>
+      <li><a href="#strategy-pattern">Strategy Pattern</a></li>
+      <li><a href="#decorator-pattern">Decorator Pattern</a></li>
+      <li><a href="#strategy-vs-decorator">Strategy vs Decorator</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">IO</div>
+    <ul>
+      <li><a href="#streaming-vs-inmemory">Streaming vs In-Memory</a></li>
+      <li><a href="#bufferedreader">BufferedReader</a></li>
+      <li><a href="#java-nio">Java NIO</a></li>
+      <li><a href="#memory-mapped-files">Memory Mapped Files</a></li>
+    </ul>
+  </div>
+
+  <div class="cat-group">
+    <div class="cat-title">System Design / Problem Solving / Ownership / Communication</div>
+    <ul>
+      <li><a href="#tradeoff-analysis">Trade-off Analysis</a></li>
+      <li><a href="#scalability-thinking">Scalability Thinking</a></li>
+      <li><a href="#debugging-approach">Debugging Approach</a></li>
+      <li><a href="#incident-handling">Production Incident Handling</a></li>
+      <li><a href="#technical-communication">Technical Communication</a></li>
+    </ul>
+  </div>
+</nav>
+
+<section class="category" id="consumer-architecture">
+  <h2>Consumer Architecture</h2>
+
+  <article class="topic" id="consumer-groups">
+    <h3>Consumer Groups</h3>
+    <p class="q">What happens to a partition's messages when the consumer holding it crashes?</p>
+    <p class="a">The <mark>group coordinator detects the missing heartbeat</mark> after <code>session.timeout.ms</code> and triggers a rebalance, reassigning that partition to a surviving consumer. The new owner <mark>resumes from the last committed offset</mark>, not from where the dead consumer's in-flight batch actually got to — so anything processed-but-not-committed before the crash gets reprocessed. This is exactly why consumers <mark>must be idempotent on the business side</mark>, not just rely on Kafka's offset mechanics.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="consumer-rebalancing">
+    <h3>Consumer Rebalancing</h3>
+    <p class="q">What actually triggers a rebalance, beyond a consumer crashing?</p>
+    <p class="a">A rebalance fires on consumer join/leave, a subscribed topic's partition count changing, or a consumer <mark>missing its poll interval (<code>max.poll.interval.ms</code>)</mark> because processing took too long — the coordinator treats a slow consumer the same as a dead one. A <mark>"rebalance storm"</mark> happens when a slow processor keeps getting kicked out and rejoining repeatedly, each cycle pausing the whole group; the fix is usually <mark>lowering <code>max.poll.records</code> or moving slow work off the poll thread</mark>, not raising the timeout indefinitely.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="offset-management">
+    <h3>Offset Management &amp; Acknowledgements</h3>
+    <p class="q">Synchronous vs asynchronous offset commits — what's the real trade-off?</p>
+    <p class="a">A synchronous commit <mark>blocks until the broker acknowledges it</mark>, guaranteeing the commit succeeded before you move on — safer but adds latency per commit. An asynchronous commit doesn't block, giving higher throughput, but a failure is only visible in a callback and <mark>isn't retried by default</mark> (retrying blindly risks committing an older offset after a newer one already succeeded). Common production pattern: <mark>async commits during normal processing, one final synchronous commit on shutdown</mark>.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="producer-architecture">
+  <h2>Producer Architecture</h2>
+
+  <article class="topic" id="producer-acks">
+    <h3>Producer Acks &amp; Durability</h3>
+    <p class="q">Explain at-most-once, at-least-once, and exactly-once delivery semantics.</p>
+    <p class="a"><mark>At-most-once</mark> sends without confirming delivery — fastest, messages can be silently lost. <mark>At-least-once</mark> retries until acknowledged — no message is lost, but a retry after a lost ack can create duplicates. <mark>Exactly-once combines an idempotent producer with transactional writes</mark> (or a dedupe key on the consumer) so a retried send never results in double-processing; it costs throughput and is reserved for genuinely duplicate-sensitive operations like payments.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="replication">
+    <h3>Replication, Leader/Follower</h3>
+    <p class="q">What is min.insync.replicas and why pair it with acks=all?</p>
+    <p class="a"><code>min.insync.replicas</code> sets the <mark>minimum number of in-sync replicas that must acknowledge a write</mark> for it to succeed; <code>acks=all</code> alone just means "wait for all current ISR members," which could be just the leader if followers have fallen out of sync. Setting <mark><code>min.insync.replicas=2</code> (with replication factor 3)</mark> means a write is <mark>rejected outright rather than silently accepted by a lone leader</mark> — trading some availability for a hard durability guarantee.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="event-driven-systems">
+  <h2>Event Driven Systems</h2>
+
+  <article class="topic" id="ordering-partitioning">
+    <h3>Ordering &amp; Partitioning</h3>
+    <p class="q">What's the actual difference between a topic and a partition?</p>
+    <p class="a">A topic is the logical stream/category consumers subscribe to; a partition is the <mark>physical, ordered, append-only log</mark> a topic is split into for parallelism. Each partition <mark>lives on one broker</mark> (with replicas on others) and is the actual unit of storage, ordering, and consumer assignment — "the topic" is never itself ordered, only <mark>each partition within it is</mark>.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="kafka-listener-config">
+    <h3>Kafka Listener Configuration</h3>
+    <p class="q">What is consumer lag and how do you monitor it in production?</p>
+    <p class="a">Lag is the <mark>gap between the latest produced offset and a consumer group's last committed offset</mark> per partition — it directly measures how far behind real-time a consumer is. Monitor it via a metrics exporter feeding an <mark>alert on sustained growth, not just a point-in-time check</mark>, since a momentary spike during a deploy is normal but a lag that keeps climbing means the consumer can't keep up with the produce rate.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="event-driven-principles">
+    <h3>Event Driven Design Principles</h3>
+    <p class="q">What's the difference between event notification and event-carried state transfer?</p>
+    <p class="a">Event notification sends a thin event ("Order #123 changed") and expects the consumer to <mark>call back for details</mark> — simple, but couples the consumer to the producer's availability at read time. Event-carried state transfer <mark>embeds the actual changed data in the event payload itself</mark>, letting consumers stay fully decoupled and keep their own local copy — at the cost of larger payloads and a copy that can drift if an update is missed.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="spring-core">
+  <h2>Spring Core</h2>
+
+  <article class="topic" id="conditional-beans">
+    <h3>Conditional Beans</h3>
+    <p class="q">What's the Spring bean lifecycle, in order?</p>
+    <p class="a">Instantiate the bean, populate its properties/dependencies, run Aware callbacks, apply <mark>BeanPostProcessor "before" hooks</mark>, invoke <mark><code>@PostConstruct</code> / <code>afterPropertiesSet</code></mark>, apply BeanPostProcessor "after" hooks, and the bean is ready — on shutdown, <mark><code>@PreDestroy</code> runs in reverse order</mark>. A <code>@PostConstruct</code> method that touches another <code>@Autowired</code> field can NPE if that field hasn't been injected yet due to circular dependency ordering.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="profiles-config">
+    <h3>Profiles &amp; Configuration</h3>
+    <p class="q">@Value vs @ConfigurationProperties — when do you use each?</p>
+    <p class="a"><code>@Value</code> injects a <mark>single property inline</mark> at the point of use — fine for one or two ad hoc values. <code>@ConfigurationProperties</code> <mark>binds a whole prefixed block of related properties into one strongly-typed, validated POJO</mark> — the right choice once you have more than a couple of related settings, since it centralizes validation instead of scattering <code>@Value</code> annotations everywhere.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="spring-cloud">
+  <h2>Spring Cloud</h2>
+
+  <article class="topic" id="config-server">
+    <h3>Config Server</h3>
+    <p class="q">What does a service registry (Eureka) do that a config server doesn't?</p>
+    <p class="a">A config server centralizes <mark>what values a service starts with</mark>; a service registry tracks <mark>who is alive and where right now</mark>, so callers can find a healthy instance without hardcoding hostnames — services register on startup and are removed once heartbeats stop. They're normally run together: config server answers "what's my configuration," registry answers <mark>"where is service X currently running."</mark></p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="resilience">
+  <h2>Resilience</h2>
+
+  <article class="topic" id="circuit-breaker">
+    <h3>Circuit Breaker</h3>
+    <p class="q">What is a Retry pattern, and why can naive retries make an outage worse?</p>
+    <p class="a">Retry automatically re-attempts a failed call, useful for genuinely transient failures. Naive retries — <mark>no backoff, no cap, applied blindly to every failure</mark> including permanent ones — multiply load on an already-struggling downstream, turning a partial outage into a full one (<mark>"retry storm"</mark>). Always pair retry with <mark>exponential backoff plus jitter and a max-attempts cap</mark>, and never retry a call that already partially succeeded without idempotency protection.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="bulkhead">
+    <h3>Bulkhead Pattern</h3>
+    <p class="q">What does a Rate Limiter solve that a Bulkhead doesn't?</p>
+    <p class="a">Bulkhead caps <mark>how many concurrent calls can be in flight</mark> to protect a shared resource; a Rate Limiter caps <mark>how many calls happen per unit time</mark>, regardless of concurrency, to keep a caller within a downstream's contracted quota. You often need both: <mark>rate limiting to respect an external contract, bulkhead to protect your own thread/connection pool</mark>.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="distributed-transactions">
+  <h2>Distributed Transactions</h2>
+
+  <article class="topic" id="saga-pattern">
+    <h3>Saga Pattern</h3>
+    <p class="q">What is Two-Phase Commit and why is it avoided across microservices?</p>
+    <p class="a">2PC has a coordinator ask every participant to <mark>"prepare" (lock resources, promise to commit)</mark>, then tells all to commit only if every participant agreed — a genuine atomic distributed transaction. It's avoided because it <mark>holds locks across all participants for the full round-trip</mark>, and a <mark>coordinator crash mid-protocol can leave participants blocked indefinitely</mark> waiting for a decision that never comes.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="compensating-transactions">
+    <h3>Compensating Transactions</h3>
+    <p class="q">Why must every saga step be idempotent?</p>
+    <p class="a">Sagas rely on <mark>at-least-once messaging and retries on failure</mark>, so the same step can be invoked more than once for the same logical operation. Without idempotency (a dedupe key, an <mark>idempotent "set absolute state" instead of "increment"</mark> operation), a retried step <mark>double-applies its effect</mark> — charging a card twice, decrementing stock twice — silently corrupting state.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="async-processing">
+  <h2>Async Processing</h2>
+
+  <article class="topic" id="async-execution">
+    <h3>Async Execution</h3>
+    <p class="q">What thread pool does @Async use by default, and why is that dangerous?</p>
+    <p class="a">Without an explicit executor configured, Spring falls back to <mark><code>SimpleAsyncTaskExecutor</code></mark>, which <mark>spins up a brand-new thread for every single invocation</mark> with no pooling and no bound — under load this is an unbounded-thread-creation path straight to resource exhaustion. Always configure and reference an <mark>explicit, bounded <code>ThreadPoolTaskExecutor</code></mark> via <code>@Async("executorBeanName")</code>.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="virtual-threads">
+    <h3>Virtual Threads</h3>
+    <p class="q">What is thread pinning with virtual threads, and when does it happen?</p>
+    <p class="a">Pinning is when a virtual thread's <mark>carrier (platform) thread can't be released</mark> while the virtual thread blocks — historically inside a <code>synchronized</code> block or native method call — so blocking I/O there still consumes a real OS thread, defeating the point of virtual threads. The practical fix is <mark>replacing <code>synchronized</code> with a <code>ReentrantLock</code></mark> in hot paths that mix locking with blocking I/O; verify pinning behavior on your actual JDK version rather than assuming it's fully solved.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="transactions">
+  <h2>Transactions</h2>
+
+  <article class="topic" id="isolation-levels">
+    <h3>Isolation Levels</h3>
+    <p class="q">What's the default transaction isolation level in most RDBMSs, and why?</p>
+    <p class="a">Most (PostgreSQL, Oracle, SQL Server) default to <mark>READ COMMITTED</mark> — it prevents dirty reads while still allowing high concurrency, since it doesn't hold read locks across the whole transaction. <mark>MySQL's InnoDB is the notable exception</mark>, defaulting to REPEATABLE READ. Never assume a default across databases — the same isolation-level name can mean <mark>subtly different guarantees between vendors</mark>.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="dirty-reads">
+    <h3>Dirty Reads</h3>
+    <p class="q">What's a lost update, and how does @Version (optimistic locking) prevent it?</p>
+    <p class="a">A lost update happens when two transactions read the same row, both compute a change based on that stale read, and the second writer's commit <mark>silently overwrites the first writer's change</mark> with no error. <code>@Version</code> adds a version column checked on every update — if another transaction already incremented it, <mark>zero rows match and Hibernate throws an <code>OptimisticLockException</code></mark> instead of silently losing a write.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="propagation">
+    <h3>Propagation (REQUIRED/REQUIRES_NEW)</h3>
+    <p class="q">What does propagation=NESTED do differently from REQUIRES_NEW?</p>
+    <p class="a">NESTED runs inside a <mark>savepoint within the same physical transaction</mark> — if the nested part fails, only it rolls back to the savepoint while the outer transaction can continue and still commit. REQUIRES_NEW <mark>suspends the outer transaction entirely and starts a truly separate one</mark> — NESTED's rollback is still bound to the outer transaction's ultimate fate, <mark>REQUIRES_NEW's is not</mark>.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="data-consistency">
+  <h2>Data Consistency</h2>
+
+  <article class="topic" id="db-messaging-atomicity">
+    <h3>DB + Messaging Atomicity</h3>
+    <p class="q">What is Change Data Capture and how does it relate to the outbox pattern?</p>
+    <p class="a">CDC (e.g., Debezium) <mark>tails a database's transaction log directly</mark> and streams every row change as an event, without the application needing to explicitly write to an outbox table. It solves the same dual-write problem as the outbox pattern but moves the publish responsibility <mark>out of the application entirely and into log-tailing infrastructure</mark> — at the cost of an extra infrastructure component to run and operate.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="jpa-hibernate">
+  <h2>JPA/Hibernate</h2>
+
+  <article class="topic" id="custom-queries">
+    <h3>Custom Queries</h3>
+    <p class="q">What's the actual difference between JPA and Hibernate?</p>
+    <p class="a">JPA is a <mark>specification</mark> — a set of interfaces and annotations with no implementation of its own. Hibernate is <mark>one implementation of that spec</mark> (among others like EclipseLink) — it provides the actual runtime plus <mark>extra non-standard features</mark> that go beyond what JPA guarantees. Coding to JPA's interfaces keeps you portable; using Hibernate-specific APIs ties you to Hibernate.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="n-plus-one">
+    <h3>N+1 Problem</h3>
+    <p class="q">What's the difference between Hibernate's first-level and second-level cache?</p>
+    <p class="a">The first-level cache (persistence context) is <mark>mandatory, per-session, and lives only for that transaction</mark> — it's why loading the same entity twice in one transaction returns the identical object, no second query. The second-level cache is <mark>optional and shared across sessions</mark> (often Redis/Ehcache) — it helps read-heavy reference data but risks <mark>serving stale data if not invalidated correctly</mark> on writes from elsewhere.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="fetch-strategies">
+    <h3>Fetch Strategies</h3>
+    <p class="q">What does @Transactional(readOnly=true) actually optimize?</p>
+    <p class="a">It hints Hibernate to <mark>skip dirty-checking</mark>, reducing memory/CPU overhead for read-only queries, and can let the connection pool route the call to a <mark>read replica</mark> if configured. It is <mark>not a security control</mark> — an accidental write inside a readOnly block can still silently no-op instead of erroring, which surprises people.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="database-design">
+  <h2>Database Design</h2>
+
+  <article class="topic" id="pagination">
+    <h3>Pagination</h3>
+    <p class="q">When would you deliberately denormalize a schema, and what's the cost?</p>
+    <p class="a">Denormalize when a specific read path is <mark>proven hot and normalized joins are the measured bottleneck</mark> — e.g., duplicating a customer's name onto an order row to avoid a join at high volume. The cost is a <mark>write-time consistency burden</mark>: every place that can change the source-of-truth value must now also update every duplicate — only pay this cost where the read win is <mark>real and measured, not speculative</mark>.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="thread-safety">
+  <h2>Thread Safety</h2>
+
+  <article class="topic" id="synchronization">
+    <h3>Synchronization</h3>
+    <p class="q">What's the difference between a synchronized method and a synchronized block, in terms of what's actually locked?</p>
+    <p class="a">A synchronized instance method <mark>locks on <code>this</code></mark> for the entire method body; a synchronized block lets you <mark>lock on a specific object reference</mark> and scope the critical section to only the lines that need protection. Locking on <code>this</code> broadly can create <mark>false contention between unrelated operations</mark> that happen to share an object.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="reentrantlock">
+    <h3>ReentrantLock</h3>
+    <p class="q">What does "reentrant" actually mean, and why does it matter?</p>
+    <p class="a">A reentrant lock lets the <mark>same thread that already holds it acquire it again</mark> without deadlocking itself — each acquire increments a hold count, released only at zero. It matters because a method holding a lock that calls another locked method on the same object would <mark>deadlock against itself with a non-reentrant lock</mark>; <code>synchronized</code> and <code>ReentrantLock</code> are both reentrant specifically to make this safe.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="thread-pools">
+  <h2>Thread Pools</h2>
+
+  <article class="topic" id="executorservice">
+    <h3>ExecutorService</h3>
+    <p class="q">Why do many teams avoid Executors.newFixedThreadPool in production despite it being the "obvious" one-liner?</p>
+    <p class="a">It wires up an <mark>unbounded <code>LinkedBlockingQueue</code> internally</mark> — under sustained overload, tasks queue forever instead of ever triggering backpressure or rejection, which just <mark>delays an OOM rather than preventing it</mark>. A manually-configured <code>ThreadPoolExecutor</code> with an <mark>explicit bounded queue and chosen rejection handler</mark> makes that failure mode a deliberate, visible decision.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="rejection-policies">
+    <h3>Rejection Policies</h3>
+    <p class="q">How do core pool size, max pool size, and queue capacity actually interact in ThreadPoolExecutor?</p>
+    <p class="a">Below core size, a new task always spawns a new thread. Once at core size, further tasks go into the <mark>queue instead of spawning threads</mark> — only once the queue is full does the pool grow threads beyond core, up to max. A huge queue with small core/max means the pool <mark>almost never scales up</mark>, while a zero-capacity queue scales to max almost immediately and then rejects — <mark>queue size and max size are a joint capacity decision</mark>, not independent knobs.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="concurrency-design">
+  <h2>Concurrency Design</h2>
+
+  <article class="topic" id="shared-resources">
+    <h3>Shared Resources</h3>
+    <p class="q">What's a race condition, in the simplest terms you'd give a junior engineer?</p>
+    <p class="a">Two or more threads access shared, mutable state, at least one writes, and the <mark>final outcome depends on the unpredictable order</mark> the threads happen to interleave — the same code can be correct nine times and wrong the tenth, purely from timing. The fix is never "add a sleep" (which just changes the odds); it's <mark>making the access sequence deterministic</mark> via a lock, an atomic operation, or removing the shared mutability entirely.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="concurrent-programming">
+    <h3>Concurrent Programming</h3>
+    <p class="q">What does volatile actually guarantee, and what does it NOT guarantee?</p>
+    <p class="a"><code>volatile</code> guarantees <mark>visibility</mark> — a write by one thread is immediately visible to others, and prevents reordering around it. It does <mark>NOT guarantee atomicity for compound operations</mark> — <code>counter++</code> on a volatile int is still a read-modify-write race under concurrent access. For atomic compound operations you need <mark>AtomicInteger or a lock</mark>, not volatile.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="batch-architecture">
+  <h2>Batch Architecture</h2>
+
+  <article class="topic" id="job-step-reader-writer">
+    <h3>Job/Step/Reader/Processor/Writer</h3>
+    <p class="q">Why must a Job's JobParameters make each execution unique?</p>
+    <p class="a">Spring Batch's JobRepository identifies a JobInstance by <mark>job name plus JobParameters</mark> — running the exact same parameters twice against a completed job throws <mark><code>JobInstanceAlreadyCompleteException</code></mark> by design. That's precisely what enables safe restart-after-failure (same parameters resume the incomplete instance) while forcing a genuinely new run to <mark>include something that varies</mark> so it's treated as a new instance.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="batch-processing">
+  <h2>Batch Processing</h2>
+
+  <article class="topic" id="chunk-processing">
+    <h3>Chunk Processing</h3>
+    <p class="q">What's the difference between a skip policy and a retry policy in Spring Batch?</p>
+    <p class="a">A retry policy re-attempts the <mark>same item on a transient, presumed-recoverable failure</mark> up to a configured attempt count. A skip policy is for a <mark>specific item that's fundamentally bad</mark> (malformed data) — it logs the failure and moves on without retrying, keeping the rest of the chunk alive instead of failing the whole step. Both are <mark>configured per exception type</mark>, not blanket "retry/skip everything."</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="batch-transactions">
+    <h3>Transaction Management</h3>
+    <p class="q">What does the JobRepository actually persist, and why does that matter for restart?</p>
+    <p class="a">It persists JobInstance, JobExecution, and StepExecution metadata — parameters, status, and (per chunk-oriented step) the <mark>exact read/write counts and execution context at each commit point</mark>. On restart, Spring Batch reads this metadata to know precisely which chunk to resume from — this is what turns "restart" into <mark>genuine resume-from-last-committed-chunk</mark>, not just "start the step over."</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="batch-partitioning">
+    <h3>Partitioning</h3>
+    <p class="q">What's a StepExecutionListener used for, practically?</p>
+    <p class="a">It hooks beforeStep/afterStep to run logic tied to a step's lifecycle outside the read/process/write path — e.g., recording custom metrics, cleaning up a temp resource, or <mark>inspecting the step's final ExitStatus</mark> to decide whether a downstream step should even run. It's the mechanism for <mark>cross-cutting step concerns</mark> without polluting the ItemProcessor/Writer.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="parallel-processing">
+    <h3>Parallel Processing</h3>
+    <p class="q">What's the risk of accidentally running two instances of the same batch Job concurrently?</p>
+    <p class="a">If both instances process overlapping data without a uniqueness guard, you get <mark>double-processing</mark> — duplicate settlement entries, double price updates — since Spring Batch's restart protection <mark>only blocks identical JobParameters</mark>, not different parameters covering the same underlying rows. Guard with a <mark>distributed lock or a DB-level uniqueness constraint</mark> on the business key being processed.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="large-volume-updates">
+    <h3>Large Volume Updates</h3>
+    <p class="q">What must be true for hibernate.jdbc.batch_size to actually produce batched SQL, not just look configured?</p>
+    <p class="a">The setting does nothing if entity IDs use <mark><code>GenerationType.IDENTITY</code></mark>, because Hibernate needs the DB-assigned ID immediately after each insert — forcing one round-trip per insert regardless of batch_size. Batching only actually kicks in with <mark><code>GenerationType.SEQUENCE</code> (or assigned IDs) plus batch_size configured</mark> — verify with real SQL logging, since a misconfigured combination silently falls back to one-by-one inserts.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="event-driven-batch">
+    <h3>Event Driven Batch</h3>
+    <p class="q">What's the difference between a Tasklet step and a chunk-oriented step?</p>
+    <p class="a">A Tasklet runs a <mark>single unit of work as one atomic call</mark> — right for a one-shot action like calling an API, where there's no natural item-by-item stream. A chunk-oriented step is built for exactly that <mark>item stream (read-process-write per item, commit per chunk)</mark> — using a Tasklet to loop over millions of rows manually throws away all of Spring Batch's <mark>chunk-commit and restart machinery</mark>.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="collections">
+  <h2>Collections</h2>
+
+  <article class="topic" id="hashmap-internals">
+    <h3>HashMap Internals</h3>
+    <p class="q">What breaks if a class overrides equals() but not hashCode()?</p>
+    <p class="a">The contract requires equal objects to have equal hash codes; violating it means two "equal" objects can land in <mark>different HashMap buckets</mark>, so <code>map.get(key)</code> can return <mark>null even though an "equal" key was put in</mark>. Always override both together, and hashCode() must be derived from <mark>exactly the same fields</mark> as equals().</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="collision-handling">
+    <h3>Collision Handling</h3>
+    <p class="q">Concretely, what can go wrong with a plain HashMap under concurrent modification — not just "it's not thread-safe"?</p>
+    <p class="a">Concurrent structural modification (two threads both triggering a resize) can <mark>corrupt the internal bucket linked list into a cycle</mark>, causing get() to loop forever — a genuine infinite loop, not just a wrong value. This is the classic <mark>"HashMap CPU spinning at 100%"</mark> production incident, and even read-during-resize can see a torn, partially-migrated structure.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="concurrenthashmap">
+    <h3>ConcurrentHashMap</h3>
+    <p class="q">When is CopyOnWriteArrayList actually the right choice?</p>
+    <p class="a">When <mark>reads vastly outnumber writes</mark> and iteration must never throw <code>ConcurrentModificationException</code> — every mutation <mark>copies the entire underlying array</mark>, so writes are O(n) and expensive, but iterators work against an immutable snapshot with zero locking. A fit is a small, rarely-changed list of event listeners; using it for a <mark>frequently-written collection</mark> turns every write into a full-array copy.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="data-structures">
+  <h2>Data Structures</h2>
+
+  <article class="topic" id="choosing-right-ds">
+    <h3>Choosing the Right DS</h3>
+    <p class="q">ArrayList vs LinkedList — what's the actual complexity difference, and why does it rarely matter the way people expect?</p>
+    <p class="a">ArrayList gives <mark>O(1) random access but O(n) insert/remove in the middle</mark>; LinkedList gives O(1) insert/remove once at the node but <mark>O(n) to get there</mark>, with no random access. In practice ArrayList wins in almost all real workloads because of <mark>cache locality</mark> — contiguous memory means far fewer cache misses — unless you already hold a list iterator at the exact insertion point.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="patterns">
+  <h2>Behavioral / Structural Patterns &amp; Design Decisions</h2>
+
+  <article class="topic" id="strategy-pattern">
+    <h3>Strategy Pattern</h3>
+    <p class="q">What problem does the Factory pattern solve?</p>
+    <p class="a">It <mark>centralizes and hides the logic of deciding which concrete class to instantiate</mark>, so callers depend only on an interface/abstract type and never construct concrete classes directly with <code>new</code>. This matters when construction logic is non-trivial — without it, that <mark>decision logic gets duplicated at every call site</mark> instead of living in one place.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="decorator-pattern">
+    <h3>Decorator Pattern</h3>
+    <p class="q">What's the difference between the classic Observer pattern and Pub/Sub messaging?</p>
+    <p class="a">Observer is <mark>in-process and synchronous</mark> — subjects hold direct references to observers and call them directly. Pub/Sub decouples publisher and subscriber entirely through an <mark>intermediary (a broker/topic)</mark> — the publisher doesn't know who's subscribed, and it naturally supports <mark>cross-process, distributed, asynchronous delivery</mark>, which Observer was never designed for.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="strategy-vs-decorator">
+    <h3>Strategy vs Decorator</h3>
+    <p class="q">Explain the Template Method pattern with a real example.</p>
+    <p class="a">A base class defines the <mark>fixed skeleton of an algorithm</mark> as a series of steps, with specific steps left abstract for subclasses to override — the overall sequence can't change, but individual steps can. Example: an abstract report-generation base class fixing <mark>"fetch data → format → deliver"</mark>, where CSV and PDF subclasses each only override formatting/delivery, guaranteeing every report type follows the identical overall process.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="io">
+  <h2>IO</h2>
+
+  <article class="topic" id="streaming-vs-inmemory">
+    <h3>Streaming vs In-Memory</h3>
+    <p class="q">What's the difference between InputStream and Reader in Java IO?</p>
+    <p class="a">InputStream works in <mark>raw bytes</mark> — correct for binary data where there's no meaningful character encoding. Reader (and subclasses like BufferedReader) works in <mark>decoded characters, applying a specific charset</mark> — correct for text, where reading raw bytes as characters risks <mark>mangling multi-byte encodings like UTF-8</mark>.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="bufferedreader">
+    <h3>BufferedReader</h3>
+    <p class="q">What does try-with-resources actually guarantee for IO streams that a manual try/finally often gets wrong?</p>
+    <p class="a">It guarantees close() is called even if the try block throws, AND correctly handles the case where <mark>close() itself throws</mark> — that secondary exception is <mark>suppressed and attached to the original</mark> instead of silently replacing it, which a naive try/finally gets wrong. It also closes <mark>multiple resources in reverse declaration order</mark> automatically.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="java-nio">
+    <h3>Java NIO</h3>
+    <p class="q">What is a Selector in NIO and what problem does it solve?</p>
+    <p class="a">A Selector lets a <mark>single thread monitor many channels for readiness</mark> instead of dedicating one thread per connection — the thread blocks on select() until at least one registered channel is ready. This is what makes NIO able to serve <mark>thousands of concurrent connections with a small, fixed thread pool</mark>, versus classic blocking IO's one-thread-per-connection model that doesn't scale.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="memory-mapped-files">
+    <h3>Memory Mapped Files</h3>
+    <p class="q">Beyond a plain resource leak, what else can go wrong if a file resource isn't closed/flushed properly?</p>
+    <p class="a">Buffered writes may still sit in an in-memory buffer that was <mark>never flushed to disk</mark>, so data silently appears written but is actually <mark>lost or truncated if the process dies</mark> before an eventual flush — a correctness bug, not just a leaked handle. On some platforms an unclosed handle can also <mark>block other processes from deleting or reopening that file</mark>.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<section class="category" id="senior-practices">
+  <h2>System Design / Problem Solving / Ownership / Communication</h2>
+
+  <article class="topic" id="tradeoff-analysis">
+    <h3>Trade-off Analysis</h3>
+    <p class="q">What is the CAP theorem, in your own words, and why isn't "CA" a real option?</p>
+    <p class="a">Under a network partition, you must choose between <mark>Consistency (every node sees the same data)</mark> and <mark>Availability (every request gets a response)</mark> — you cannot have both once nodes can't talk to each other. "CA" isn't real for a distributed system because <mark>partitions are a physical inevitability at scale</mark> — a system claiming "CA" is really a single-node system, or one not yet tested against a real partition.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="scalability-thinking">
+    <h3>Scalability Thinking</h3>
+    <p class="q">Vertical vs horizontal scaling — where does each hit a wall?</p>
+    <p class="a">Vertical scaling (bigger machine) is simple but hits a <mark>hard ceiling at the largest machine available</mark>, and remains a single point of failure. Horizontal scaling has no such ceiling but requires the workload to be <mark>actually partitionable/stateless</mark> — a system built around one shared mutable resource doesn't get faster just by adding instances; the <mark>bottleneck has to be architecturally removable first</mark>.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="debugging-approach">
+    <h3>Debugging Approach</h3>
+    <p class="q">What's the difference between a symptom and a root cause? Give a concrete example.</p>
+    <p class="a">A symptom is the visible failure (checkout is timing out); the root cause is the <mark>actual mechanism producing it</mark> (a connection pool exhausted because a downstream call has no timeout and hangs, backing up every thread behind it). Fixing the symptom buys time but the <mark>same root cause reproduces under the same load again</mark> — a sustainable fix requires tracing back to the mechanism.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="incident-handling">
+    <h3>Production Incident Handling</h3>
+    <p class="q">What is a blameless postmortem, and why does that framing matter?</p>
+    <p class="a">It focuses on <mark>what allowed the failure to happen</mark> — gaps in monitoring, missing safeguards — rather than which individual made a mistake, on the premise that a competent engineer will eventually trigger a latent systemic gap if it exists. Blame <mark>suppresses honest reporting</mark> — people hide near-misses when they fear punishment, so the same gap goes unfixed and causes a bigger incident later.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+
+  <article class="topic" id="technical-communication">
+    <h3>Technical Communication</h3>
+    <p class="q">How do you push back on a deadline you believe is unrealistic?</p>
+    <p class="a">Bring a <mark>concrete breakdown of what the deadline actually requires</mark> rather than a vague "too tight," and always pair the pushback with an <mark>alternative</mark> — reduced scope, a firmer date, or extra resources — never just "no." Framing it as a <mark>decision for the stakeholder to make with full information</mark>, not a fight to win, is what actually gets deadlines renegotiated.</p>
+    <a class="top" href="#top">↑ back to contents</a>
+  </article>
+</section>
+
+<a class="scroll-top-btn" href="#top" aria-label="Scroll to top" title="Scroll to top">↑</a>
+
+</div>
+</body>
+</html>

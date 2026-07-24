@@ -152,7 +152,27 @@
     nav.toc { display: none; }
     article.topic { break-inside: avoid; border: 1px solid #ccc; }
     a.top { display: none; }
+    a.scroll-top-btn { display: none; }
   }
+  a.scroll-top-btn {
+    position: fixed;
+    bottom: 1.5rem;
+    right: 1.5rem;
+    width: 3rem;
+    height: 3rem;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    font-size: 1.4rem;
+    line-height: 1;
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+    z-index: 100;
+  }
+  a.scroll-top-btn:hover { opacity: 0.85; }
 </style>
 </head>
 <body>
@@ -808,6 +828,8 @@
     <a class="top" href="#top">↑ back to contents</a>
   </article>
 </section>
+
+<a class="scroll-top-btn" href="#top" aria-label="Scroll to top" title="Scroll to top">↑</a>
 
 </div>
 </body>
