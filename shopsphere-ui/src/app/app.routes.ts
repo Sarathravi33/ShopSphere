@@ -19,8 +19,7 @@ export const routes: Routes = [
   },
   {
     path: 'cart',
-    component: PlaceholderComponent,
-    data: { title: 'Cart', phase: 'F2' },
+    loadComponent: () => import('./cart/cart-page/cart-page.component').then(m => m.CartPageComponent),
   },
   {
     path: 'orders',

@@ -213,21 +213,45 @@ again once reverted. Run with `cd shopsphere-ui && npx ng test --watch=false
 `ChromeHeadless` launcher needs a real browser binary).
 
 ### Phase F2 — Cart
+**Status: complete.** Built and verified live through the dev-server proxy: adding the
+same sku twice genuinely merges (2 + 3 → 5, matching cart-service's own documented
+semantics), a second sku adds independently, single-item removal and full clear (204,
+then confirmed empty on re-`GET`) all behave exactly as cart-service specifies. One
+addition beyond the plan text below, needed to make the page and its
+"Senior assessment" bar actually testable: an **Add to Cart** control (quantity
+stepper + button) was added to `ProductDetailComponent` (F1), since nothing else in
+F0/F1 gave a user a way to add items through the UI itself. One correction against the
+literal plan text: "quantity edit" ships as **+/- stepper buttons**, not a free-form
+quantity field — cart-service has no "set absolute quantity" or "decrement by N"
+endpoint, only add-quantity (merges) and remove-entire-line-item, so `CartService`'s
+`decrementItem` is a genuine two-call compound operation (remove, then re-add the
+reduced quantity) documented in `docs/adr/0029`. Also: cart-service's `CartResponse`
+is only `{cartId, items: {productId: quantity}}` — no name/price — so `CartPageComponent`
+composes `CartService` with F1's `ProductService.getBySku` (extracted as a reusable
+method, also now used by the F1 detail-route resolver) to show product names/prices;
+this cross-service composition happens in the component, not baked into `CartService`
+itself, keeping "one focused service per concern" (docs/adr/0028) intact.
 **Concepts:** A signals-based store service as the single source of truth, optimistic
-UI updates with rollback on HTTP failure, RxJS `combineLatest`-style derivation for a
-nav-bar item-count badge.
+UI updates with rollback on HTTP failure, a `computed` derivation for a nav-bar
+item-count badge.
 **Concrete work:**
-- `CartService`: `cart = signal<Cart>(...)`, `itemCount = computed(...)`. `addItem`
-  updates the signal immediately (optimistic), then reconciles with the server response
-  or rolls back and surfaces an error toast on failure — a genuine UX decision worth its
-  own short ADR entry (`docs/adr/0029-cart-optimistic-updates.md`), since cart-service's
-  own merge semantics (README: "merges to 5, doesn't overwrite") mean a naive
-  "just re-fetch" approach would flicker on every add.
-- `/cart` page: line items, quantity edit, remove, clear; nav toolbar badge bound to
-  `itemCount()`.
+- `CartService`: `cart`/`itemCount` as readonly signals. `addItem`/`removeItem`/
+  `clearCart`/`decrementItem` each snapshot the prior state, update the signal
+  optimistically, then reconcile with the server response or roll back to the exact
+  prior snapshot on failure — see `docs/adr/0029-cart-optimistic-updates.md` for why,
+  since cart-service's own merge semantics (README: "merges to 5, doesn't overwrite")
+  mean a naive "just re-fetch" approach would flicker on every add.
+- `/cart` page: a Material table of line items (name/price via `ProductService`,
+  quantity +/- steppers, per-row remove), a grand total, and a clear-cart button; nav
+  toolbar badge (`matBadge`) bound to `itemCount()`.
 **Senior assessment:** if the add-item call fails, does the UI cleanly revert to the
 prior state rather than showing a permanently-wrong count? Is the cart driven by one
 signal-based service, with no component holding its own duplicate copy of cart state?
+Proven deterministically (no headless browser available in this environment) by
+`cart.service.spec.ts` (`HttpTestingController`): one test forces a failed `POST` and
+asserts the optimistic addition is rolled back while an earlier, already-reconciled
+item is untouched; another proves `decrementItem` rolls back to the *full* prior
+snapshot (not just "undo the -1") when its second (re-add) call fails.
 
 ### Phase F3 — Pricing Quote Preview
 **Concepts:** Typed Reactive Forms, conditional cross-field validation, a debounced

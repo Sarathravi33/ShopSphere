@@ -77,6 +77,13 @@ export class ProductService {
     });
   }
 
+  /** Single-product lookup by sku; null on a 404 or any other failure. */
+  getBySku(sku: string): Observable<Product | null> {
+    return this.http
+      .get<Product>(`/catalog-service/api/products/${encodeURIComponent(sku)}`)
+      .pipe(catchError(() => of(null)));
+  }
+
   private fetchPage(filters: ProductFilters, cursor: number | undefined): Observable<KeysetPage<Product>> {
     let params = new HttpParams().set('size', PAGE_SIZE);
     if (filters.category.trim()) {

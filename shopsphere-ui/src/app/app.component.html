@@ -10,7 +10,17 @@
         <span matListItemTitle>Catalog</span>
       </a>
       <a mat-list-item routerLink="/cart" routerLinkActive="app-shell__nav-link--active">
-        <mat-icon matListItemIcon>shopping_cart</mat-icon>
+        <mat-icon
+          matListItemIcon
+          [matBadge]="cartService.itemCount() || null"
+          [matBadgeHidden]="cartService.itemCount() === 0"
+          matBadgeColor="accent"
+          matBadgeSize="small"
+          [attr.aria-hidden]="false"
+          [attr.aria-label]="'Cart, ' + cartService.itemCount() + ' items'"
+        >
+          shopping_cart
+        </mat-icon>
         <span matListItemTitle>Cart</span>
       </a>
       <a mat-list-item routerLink="/orders" routerLinkActive="app-shell__nav-link--active">

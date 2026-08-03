@@ -1047,26 +1047,31 @@ above.)
 
 ## 7. Frontend (`shopsphere-ui`)
 
-**Status: Phase F0 (Workspace, Shell & HTTP Foundation) and Phase F1 (Catalog Browse &
-Search) complete**, per [ui-implementation-plan.md](ui-implementation-plan.md), and
-verified live against the real running backend (steps below). Angular 19, standalone
-components throughout, Angular Material (azure-blue prebuilt theme), Signals-based
-state (see [docs/adr/0028](docs/adr/0028-frontend-state-management.md) for why, over
-NgRx). The app shell (toolbar + side nav: Catalog/Cart/Orders/Admin), a shared HTTP
-interceptor chain (base-URL prefixing + a business/infrastructure/unknown error
-taxonomy backed by a `MatSnackBar`-based `NotificationService`), and a
-pseudo-`customerId` identity (localStorage-persisted, since this backend has no real
-auth anywhere) are all wired up (Phase F0). `/catalog` (faceted search — category,
-price range, in-stock — debounced through RxJS `debounceTime`/`switchMap` so a fast
-second keystroke cancels the previous in-flight request, plus catalog-service's real
-keyset "load more" pagination) and `/catalog/:sku` (detail, loaded via a functional
-`ResolveFn`) are real screens now, lazy-loaded (`loadComponent`), backed by a
+**Status: Phase F0 (Workspace, Shell & HTTP Foundation), Phase F1 (Catalog Browse &
+Search), and Phase F2 (Cart) complete**, per
+[ui-implementation-plan.md](ui-implementation-plan.md), and verified live against the
+real running backend (steps below). Angular 19, standalone components throughout,
+Angular Material (azure-blue prebuilt theme), Signals-based state (see
+[docs/adr/0028](docs/adr/0028-frontend-state-management.md) for why, over NgRx). The
+app shell (toolbar + side nav: Catalog/Cart/Orders/Admin), a shared HTTP interceptor
+chain (base-URL prefixing + a business/infrastructure/unknown error taxonomy backed by
+a `MatSnackBar`-based `NotificationService`), and a pseudo-`customerId` identity
+(localStorage-persisted, since this backend has no real auth anywhere) are all wired
+up (Phase F0). `/catalog` (faceted search — category, price range, in-stock —
+debounced through RxJS `debounceTime`/`switchMap` so a fast second keystroke cancels
+the previous in-flight request, plus catalog-service's real keyset "load more"
+pagination) and `/catalog/:sku` (detail, loaded via a functional `ResolveFn`, now with
+an Add-to-Cart control) are real screens, lazy-loaded (`loadComponent`), backed by a
 Signals-based `ProductService` (Phase F1). **Note:** catalog-service has no free-text
 search endpoint (only exact-match `category`, `minPrice`/`maxPrice`, `inStock`) — the
 category field is a filter, not a substring search across name/description; see
-`ProductSpecifications` in catalog-service. Cart/Orders still render placeholders —
-Phases F2 onward ([UI_prompts.md](UI_prompts.md)) replace them with real screens one at
-a time.
+`ProductSpecifications` in catalog-service. `/cart` is now a real screen too: a
+Signals-based `CartService` (optimistic add/remove/clear/decrement with rollback on
+failure — see [docs/adr/0029](docs/adr/0029-cart-optimistic-updates.md)) drives both
+the cart table (enriched with product names/prices via `ProductService.getBySku`) and
+the toolbar's `matBadge` item-count badge — one source of truth, no duplicated state
+(Phase F2). Orders still renders a placeholder — Phase F4 onward
+([UI_prompts.md](UI_prompts.md)) replaces it with real screens.
 
 **Run it:**
 ```
@@ -1077,16 +1082,22 @@ npm start     # ng serve — dev server on :4200, proxying /*-service/** to api-
 Requires config-server, discovery-server, and api-gateway (§5 steps 1-3) running
 first — `proxy.conf.json` forwards every backend-service path prefix
 (`/catalog-service`, `/cart-service`, etc.) to `http://localhost:8081` server-side, so
-the browser never needs api-gateway to emit CORS headers in local dev. Verified live:
-with config-server/discovery-server/api-gateway/catalog-service all up, `curl
-http://localhost:4200/catalog-service/api/products` returns the same real response as
-hitting api-gateway directly — the proxy genuinely round-trips through the gateway's
-discovery-locator routing to a live service, not a mock.
+the browser never needs api-gateway to emit CORS headers in local dev. The cart page
+additionally needs cart-service and Redis up (§5 step 6:
+`docker compose up -d redis` then start cart-service). Verified live: with
+config-server/discovery-server/api-gateway/catalog-service/cart-service all up, `curl`
+through the dev-server proxy at the exact paths the app uses confirms catalog search,
+sku lookup, and cart-service's add/merge/remove/clear semantics all match the real
+backend exactly — the proxy genuinely round-trips through the gateway's
+discovery-locator routing to live services, not a mock.
 
 **Unit tests:** `cd shopsphere-ui && npx ng test --watch=false --browsers=ChromeHeadless`
 (needs a local Chrome install — Karma's default launcher needs a real browser binary).
-`product.service.spec.ts` proves, deterministically via `HttpTestingController` +
-`fakeAsync`, the one behavior no headless-browser tool in this environment could
-otherwise confirm: that a fast second filter change genuinely cancels the previous
-in-flight request (`switchMap`) rather than racing it — verified to actually fail (not
-just pass by construction) when `switchMap` was temporarily swapped for `mergeMap`.
+These exist specifically to prove behaviors no headless-browser tool in this
+environment could otherwise confirm, each verified to actually fail (not just pass by
+construction) when the behavior under test was temporarily broken:
+`product.service.spec.ts` proves a fast second filter change genuinely cancels the
+previous in-flight request (`switchMap`) rather than racing it; `cart.service.spec.ts`
+proves `CartService` rolls back to the exact prior snapshot — not just "undo the local
+edit" — when a mutation's HTTP call fails, including the two-call compound
+`decrementItem` operation (see `docs/adr/0029`).

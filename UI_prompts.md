@@ -135,7 +135,23 @@ cancelled requests when typing fast), not just assumed from reading the RxJS doc
 
 ## Phase F2 — Cart
 
-**Status: not started.**
+**Status: complete.** Built and verified live through the dev-server proxy: add-twice
+merge semantics (2 + 3 → 5), independent second-sku add, single-item remove, and
+clear (204, confirmed empty after) all match cart-service exactly. Two corrections
+against this prompt, found by reading the real backend/plan gap rather than assumed:
+(1) cart-service has no "set quantity"/"decrement" endpoint, so quantity edit shipped
+as +/- steppers backed by a genuine two-call compound decrement (`CartService.decrementItem`,
+see `docs/adr/0029`), not a free-form quantity field; (2) since cart-service's response
+is only `{cartId, items: {productId: quantity}}` with no name/price, the cart page
+enriches each line via `ProductService.getBySku` (F1) rather than `CartService` itself
+knowing about products. Also added a small "Add to Cart" control to F1's
+`ProductDetailComponent`, since nothing built so far gave the UI a way to add items —
+needed to make this phase's own senior-assessment bar (rollback on failure) actually
+exercisable through the app, not just via curl. The rollback claim itself is proven
+deterministically by `cart.service.spec.ts` (`HttpTestingController`, no headless
+browser available in this environment). See `ui-implementation-plan.md`'s Phase F2
+section for the full note. The prompt below is kept as the historical record of what
+was asked for.
 
 ```
 Read ui-implementation-plan.md Phase F2 — ShopSphere's Angular frontend. Phases F0-F1

@@ -10,9 +10,23 @@
       <p [class.product-detail__out-of-stock]="!product.inStock">
         {{ product.inStock ? 'In stock (' + product.stockQuantity + ' available)' : 'Out of stock' }}
       </p>
+
+      @if (product.inStock) {
+        <div class="product-detail__add-to-cart">
+          <button mat-icon-button (click)="decrementQuantity()" aria-label="Decrease quantity">
+            <mat-icon>remove</mat-icon>
+          </button>
+          <span class="product-detail__quantity">{{ quantity() }}</span>
+          <button mat-icon-button (click)="incrementQuantity()" aria-label="Increase quantity">
+            <mat-icon>add</mat-icon>
+          </button>
+          <button mat-raised-button color="primary" (click)="addToCart(product.sku)">Add to cart</button>
+        </div>
+      }
     </mat-card-content>
     <mat-card-actions>
       <a mat-button routerLink="/catalog">&larr; Back to catalog</a>
+      <a mat-button routerLink="/cart">View cart</a>
     </mat-card-actions>
   </mat-card>
 } @else {

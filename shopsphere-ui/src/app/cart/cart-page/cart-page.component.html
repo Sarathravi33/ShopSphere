@@ -1,0 +1,61 @@
+<div class="cart-page">
+  @if (isEmpty()) {
+    <p class="cart-page__empty">
+      Your cart is empty. <a routerLink="/catalog">Browse the catalog</a> to add something.
+    </p>
+  } @else {
+    <table mat-table [dataSource]="lineItems()" class="cart-page__table">
+      <ng-container matColumnDef="product">
+        <th mat-header-cell *matHeaderCellDef>Product</th>
+        <td mat-cell *matCellDef="let item">
+          <a [routerLink]="['/catalog', item.sku]">{{ item.product?.name ?? item.sku }}</a>
+          <div class="cart-page__sku">{{ item.sku }}</div>
+        </td>
+      </ng-container>
+
+      <ng-container matColumnDef="unitPrice">
+        <th mat-header-cell *matHeaderCellDef>Unit price</th>
+        <td mat-cell *matCellDef="let item">
+          {{ item.product?.price != null ? (item.product.price | currency) : '—' }}
+        </td>
+      </ng-container>
+
+      <ng-container matColumnDef="quantity">
+        <th mat-header-cell *matHeaderCellDef>Quantity</th>
+        <td mat-cell *matCellDef="let item">
+          <button mat-icon-button (click)="decrement(item.sku)" aria-label="Decrease quantity">
+            <mat-icon>remove</mat-icon>
+          </button>
+          <span class="cart-page__quantity">{{ item.quantity }}</span>
+          <button mat-icon-button (click)="increment(item.sku)" aria-label="Increase quantity">
+            <mat-icon>add</mat-icon>
+          </button>
+        </td>
+      </ng-container>
+
+      <ng-container matColumnDef="lineTotal">
+        <th mat-header-cell *matHeaderCellDef>Line total</th>
+        <td mat-cell *matCellDef="let item">
+          {{ item.product?.price != null ? (item.product.price * item.quantity | currency) : '—' }}
+        </td>
+      </ng-container>
+
+      <ng-container matColumnDef="actions">
+        <th mat-header-cell *matHeaderCellDef></th>
+        <td mat-cell *matCellDef="let item">
+          <button mat-icon-button (click)="remove(item.sku)" aria-label="Remove item">
+            <mat-icon>delete</mat-icon>
+          </button>
+        </td>
+      </ng-container>
+
+      <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+      <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
+    </table>
+
+    <div class="cart-page__footer">
+      <span class="cart-page__grand-total">Total: {{ grandTotal() | currency }}</span>
+      <button mat-stroked-button (click)="clear()">Clear cart</button>
+    </div>
+  }
+</div>
