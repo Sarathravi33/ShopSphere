@@ -1,0 +1,31 @@
+:host {
+  display: block;
+  height: 100vh;
+}
+
+.app-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.app-shell {
+  height: calc(100vh - 64px);
+}
+
+.app-shell__nav {
+  width: 220px;
+}
+
+.app-shell__nav-link--active {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+.app-shell__nav-link--disabled {
+  opacity: 0.5;
+  pointer-events: none;
+}
+
+.app-shell__content {
+  padding: 0;
+}

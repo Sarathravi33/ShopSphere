@@ -9,7 +9,9 @@ platform itself — what it is, how it's wired, and how to run it.
 **Status: Phase 0 (Foundation) complete; Phases 1-11 (catalog-service, cart-service,
 inventory-service, pricing-service, order-service, payment-service, shipping-service,
 notification-service, bulk-import-service, batch-service, cross-cutting
-senior-engineering artifacts) complete.**
+senior-engineering artifacts) complete. `shopsphere-ui` (the Angular frontend,
+[ui-implementation-plan.md](ui-implementation-plan.md)) has its Phase F0 (workspace,
+shell, HTTP interceptor chain) complete — see §7 below.**
 `config-server`, `discovery-server`, `api-gateway`, `catalog-service`,
 `inventory-service`, `cart-service`, `pricing-service`, `order-service`,
 `payment-service`, `shipping-service`, `notification-service`, `bulk-import-service`,
@@ -989,6 +991,9 @@ above.)
 
 ## 6. Where to go next
 
+- [ui-implementation-plan.md](ui-implementation-plan.md) — the Angular frontend's
+  phase-by-phase build plan (§7 below covers current status)
+- [UI_prompts.md](UI_prompts.md) — ready-to-paste prompts, one per frontend phase
 - [implementation_plan.md](implementation_plan.md) — the full phase-by-phase build plan
   and concept-to-service traceability table
 - [prompt.md](prompt.md) — ready-to-paste prompts, one per phase, to drive the next
@@ -1034,5 +1039,37 @@ above.)
   [0023 (choreography for notification-service)](docs/adr/0023-choreography-for-notification-service.md),
   [0024 (streaming vs in-memory bulk CSV ingestion)](docs/adr/0024-streaming-vs-in-memory-bulk-csv-ingestion.md),
   [0025 (memory-mapped vs sequential order-history export)](docs/adr/0025-memory-mapped-vs-sequential-order-history-export.md),
-  [0026 (batch architecture, cross-service datasources, restart semantics)](docs/adr/0026-batch-architecture-cross-service-datasources-and-restart-semantics.md), and
-  [0027 (settlement partitioning + event-driven batch trigger)](docs/adr/0027-settlement-partitioning-and-event-driven-batch-trigger.md)
+  [0026 (batch architecture, cross-service datasources, restart semantics)](docs/adr/0026-batch-architecture-cross-service-datasources-and-restart-semantics.md),
+  [0027 (settlement partitioning + event-driven batch trigger)](docs/adr/0027-settlement-partitioning-and-event-driven-batch-trigger.md), and
+  [0028 (frontend state management: Signals over NgRx)](docs/adr/0028-frontend-state-management.md)
+
+---
+
+## 7. Frontend (`shopsphere-ui`)
+
+**Status: Phase F0 (Workspace, Shell & HTTP Foundation) complete**, per
+[ui-implementation-plan.md](ui-implementation-plan.md)'s Phase F0, and verified live
+against the real running backend (steps below). Angular 19, standalone components
+throughout, Angular Material (azure-blue prebuilt theme), Signals-based state (see
+[docs/adr/0028](docs/adr/0028-frontend-state-management.md) for why, over NgRx). The
+app shell (toolbar + side nav: Catalog/Cart/Orders/Admin), a shared HTTP interceptor
+chain (base-URL prefixing + a business/infrastructure/unknown error taxonomy backed by
+a `MatSnackBar`-based `NotificationService`), and a pseudo-`customerId` identity
+(localStorage-persisted, since this backend has no real auth anywhere) are all wired
+up. Catalog/Cart/Orders currently render placeholders — Phases F1 onward
+([UI_prompts.md](UI_prompts.md)) replace them with real screens one at a time.
+
+**Run it:**
+```
+cd shopsphere-ui
+npm install   # first time only
+npm start     # ng serve — dev server on :4200, proxying /*-service/** to api-gateway :8081
+```
+Requires config-server, discovery-server, and api-gateway (§5 steps 1-3) running
+first — `proxy.conf.json` forwards every backend-service path prefix
+(`/catalog-service`, `/cart-service`, etc.) to `http://localhost:8081` server-side, so
+the browser never needs api-gateway to emit CORS headers in local dev. Verified live:
+with config-server/discovery-server/api-gateway/catalog-service all up, `curl
+http://localhost:4200/catalog-service/api/products` returns the same real response as
+hitting api-gateway directly — the proxy genuinely round-trips through the gateway's
+discovery-locator routing to a live service, not a mock.

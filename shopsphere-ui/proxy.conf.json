@@ -1,0 +1,12 @@
+{
+  "/catalog-service": { "target": "http://localhost:8081", "secure": false, "changeOrigin": true },
+  "/cart-service": { "target": "http://localhost:8081", "secure": false, "changeOrigin": true },
+  "/pricing-service": { "target": "http://localhost:8081", "secure": false, "changeOrigin": true },
+  "/inventory-service": { "target": "http://localhost:8081", "secure": false, "changeOrigin": true },
+  "/order-service": { "target": "http://localhost:8081", "secure": false, "changeOrigin": true },
+  "/payment-service": { "target": "http://localhost:8081", "secure": false, "changeOrigin": true },
+  "/shipping-service": { "target": "http://localhost:8081", "secure": false, "changeOrigin": true },
+  "/notification-service": { "target": "http://localhost:8081", "secure": false, "changeOrigin": true },
+  "/bulk-import-service": { "target": "http://localhost:8081", "secure": false, "changeOrigin": true },
+  "/batch-service": { "target": "http://localhost:8081", "secure": false, "changeOrigin": true }
+}

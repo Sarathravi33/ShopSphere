@@ -1,0 +1,22 @@
+/* You can add global styles to this file, and also import other style files */
+
+html, body { height: 100%; }
+body { margin: 0; font-family: Roboto, "Helvetica Neue", sans-serif; }
+
+/* Snackbar panel classes for NotificationService's business/infrastructure/unknown
+   error taxonomy (core/http/api-error.ts) — global because MatSnackBar renders into
+   an overlay outside any component's view encapsulation. */
+.notification-error {
+  --mdc-snackbar-container-color: #b3261e;
+  --mdc-snackbar-supporting-text-color: #fff;
+}
+
+.notification-unknown {
+  --mdc-snackbar-container-color: #5c5f66;
+  --mdc-snackbar-supporting-text-color: #fff;
+}
+
+.notification-success {
+  --mdc-snackbar-container-color: #2e7d32;
+  --mdc-snackbar-supporting-text-color: #fff;
+}

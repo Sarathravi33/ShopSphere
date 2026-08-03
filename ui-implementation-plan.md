@@ -1,0 +1,409 @@
+# ShopSphere UI — Angular Frontend Implementation Plan
+
+**Goal:** build `shopsphere-ui/`, an Angular 19 client for the ShopSphere platform, using
+the same philosophy as the backend `implementation_plan.md` — one concrete frontend
+concept landed per phase, against the *real* running backend (through `api-gateway`),
+not a mocked API. Where the backend plan proves Kafka/Spring/JVM concepts, this plan
+proves Angular/RxJS/frontend-architecture concepts: signals-based state, RxJS
+composition, typed reactive forms, functional interceptors/guards/resolvers, lazy
+loading, and the UI-side half of distributed-system UX (polling an eventually-consistent
+Saga, distinguishing a sync business decline from an async compensation).
+
+This file describes the **target end-state and phase-by-phase build order** — like
+`implementation_plan.md`, it is not "what currently exists." Nothing in `shopsphere-ui/`
+has been built yet. Once phases land, update `README.md`'s current-state section the
+same way every backend phase has been.
+
+---
+
+## 0. Ground rules (same conventions as the backend plan)
+
+- **One concept, one phase, one PR.** Each phase below should be reviewable as a single
+  commit/PR against a single screen or cross-cutting concern.
+- **ADR discipline continues.** Every non-trivial frontend decision (state management
+  choice, polling pattern, error-taxonomy handling, route-guard strategy) gets a short
+  ADR in `docs/adr/NNNN-title.md`, continuing the existing sequential numbering — the
+  backend plan left off at **0027**, so the first frontend ADR is **0028**.
+- **No backend changes assumed.** This plan builds against the APIs that exist *today*
+  (enumerated in §3 below, pulled directly from each service's `@RestController`). Where
+  a screen wants something the backend doesn't expose (e.g. "list my orders"), the plan
+  says so explicitly rather than quietly inventing a new backend endpoint — that's a
+  deliberate backend-scope decision for a separate PR, not a frontend one.
+- **No real auth exists anywhere in this system.** Every backend service is open, no
+  login, no tokens. The "admin" area in this plan is a **client-side-only** route gate
+  for UX organization (hiding operational screens behind a nav toggle), not a security
+  boundary — call this out explicitly in its ADR so it's never mistaken for real access
+  control.
+
+---
+
+## 1. Tech stack
+
+| Layer | Choice |
+|---|---|
+| Framework | **Angular 19** — standalone components throughout, no `NgModule`s |
+| Language | TypeScript (strict mode) |
+| State | **Angular Signals** (`signal`/`computed`/`effect`) inside plain injectable services — no NgRx; RxJS is still used for async composition (HTTP streams, debounced search, polling), converted to signals at the service boundary via `toSignal` |
+| HTTP | `provideHttpClient(withInterceptors([...]))` — functional interceptors, no class-based `HttpInterceptor` |
+| Routing | `provideRouter` with `loadComponent`/`loadChildren` per feature area, functional guards (`CanActivateFn`) and resolvers (`ResolveFn`) |
+| Forms | Typed Reactive Forms (`FormGroup<T>`) |
+| UI components | **Angular Material** (theming, toolbar, table, form fields, snackbar, progress bar, stepper) |
+| Build tool | Angular CLI (esbuild-based application builder, the v19 default) |
+| Unit tests | Jasmine/Karma (Angular CLI's default generated setup) |
+| E2E smoke test | Playwright (`ng e2e` schematic) — one golden-path test, not full coverage |
+| Package manager | npm |
+
+**Why Signals over NgRx:** this app's cross-cutting state is small and shallow (cart
+contents, in-flight order status, a client-side "admin mode" flag) — NgRx's
+action/reducer/effect ceremony would be pure overhead here. Angular 19's signals are
+the framework-native answer to exactly this shape of problem. Full reasoning + what
+would tip the decision the other way (e.g. a real undo/redo requirement, time-travel
+debugging need) goes in `docs/adr/0028-frontend-state-management.md`.
+
+---
+
+## 2. Where this lives / how it runs
+
+- **New top-level folder `shopsphere-ui/`**, sibling to the Maven modules — its own
+  `package.json`, not part of the Maven reactor `pom.xml`.
+- **Dev server port 4200** (Angular CLI default) — added to the port table below,
+  reusing the existing table's convention (`implementation_plan.md §"Local port
+  assignments"` stays the source of truth for backend ports; this table is additive).
+
+| Service | Port | Notes |
+|---|---|---|
+| shopsphere-ui (dev server) | 4200 | `ng serve`, Angular CLI default |
+
+- **Talks to the backend exclusively through `api-gateway` (`:8081`)**, using its
+  existing discovery-locator routing (`/<service-id>/**`, e.g.
+  `/catalog-service/api/products`) — the UI never calls a downstream service port
+  directly, same principle as "the gateway is the single entry point" in
+  `README.md §1`.
+- **Local dev: Angular CLI's dev-server proxy (`proxy.conf.json`)** forwards
+  `/api-gw/**` on `:4200` to `http://localhost:8081`, so the browser never needs
+  `api-gateway` to send CORS headers for local development. A short note in the plan's
+  final ADR flags that a real deployment would need `api-gateway` to either serve the
+  built UI itself or emit proper CORS headers — genuinely out of scope here, since
+  `api-gateway` has no CORS config today and adding one is a backend change.
+- **No `customerId`/auth token exists anywhere in the backend.** The UI generates and
+  persists a pseudo-identity (a random `cartId`/`customerId` UUID) in `localStorage` on
+  first load and reuses it for every cart/checkout call — documented as a stand-in, not
+  a real identity system.
+
+---
+
+## 3. Backend API inventory this plan builds against
+
+Pulled directly from each service's `@RestController` (verified against the current
+source, not the README's narrative):
+
+| Service | Endpoint | Used by phase |
+|---|---|---|
+| catalog-service | `GET /api/products` (category/price/inStock/search filters, keyset pagination) | F1 |
+| catalog-service | `GET /api/products/{sku}` | F1 |
+| catalog-service | `POST /api/products` | F1 (admin: seed a product) |
+| cart-service | `GET /api/carts/{cartId}` | F2 |
+| cart-service | `POST /api/carts/{cartId}/items` | F2 |
+| cart-service | `DELETE /api/carts/{cartId}/items/{productId}` | F2 |
+| cart-service | `DELETE /api/carts/{cartId}` | F2 |
+| pricing-service | `POST /api/pricing/quote` | F3 |
+| order-service | `POST /api/orders/checkout` | F4 |
+| order-service | `GET /api/orders/{id}` | F4, F5 |
+| inventory-service | `POST /api/inventory` | F6 |
+| inventory-service | `GET /api/inventory/{sku}` | F6 |
+| inventory-service | `POST /api/inventory/{sku}/decrement` | F6 |
+| inventory-service | `POST /api/inventory/{sku}/release` | F6 |
+| bulk-import-service | `POST /api/bulk-import/products` (multipart) | F7 |
+| bulk-import-service | `GET /api/bulk-import/staged-products` | F7 |
+| batch-service | `POST /api/batch/settlement/run` | F7 |
+| batch-service | `POST /api/batch/settlement/run-partitioned` | F7 |
+| batch-service | `POST /api/batch/price-update/run` | F7 |
+| batch-service | `GET /api/batch/settlement/{date}` | F7 |
+| notification-service | `GET /api/notifications/recent` | F8 |
+| notification-service | `POST /api/notifications/marketing-blast` | F8 |
+
+**Deliberately not called directly:** `payment-service`'s `/api/payments/*` and
+`shipping-service`'s `/api/shipments/*` — both are internal Saga participants
+(order-service calls them; shipment creation is Kafka-driven, not a synchronous client
+call at all). The UI only ever observes their effect indirectly through
+`GET /api/orders/{id}`'s status field, which is the correct place to observe a Saga
+from a client's perspective — calling them directly from the UI would bypass the Saga
+and is exactly the kind of thing worth *not* doing, noted in F4's ADR.
+
+**Known gap, not silently worked around:** there is no "list orders for a customer"
+endpoint anywhere. F5 (Order History) is scoped down accordingly — see F5 below.
+
+---
+
+## 4. Phased roadmap
+
+### Phase F0 — Workspace, Shell & HTTP Foundation
+**Concepts:** Standalone bootstrap (`bootstrapApplication`), functional HTTP
+interceptors, environment-based configuration, Angular Material theming, a global
+error/notification surface.
+**Concrete work:**
+- `ng new shopsphere-ui` (standalone, routing, SCSS), Angular Material schematic added.
+- `app.config.ts`: `provideRouter`, `provideHttpClient(withInterceptors([...]))`,
+  `provideAnimationsAsync`.
+- Two functional interceptors: one prefixes every request with the gateway base URL
+  from `environment.ts` (no service ever hardcodes `localhost:8081`), one normalizes
+  every error response into a single `ApiError` shape (message + a category:
+  `business` / `infrastructure` / `unknown`) — this taxonomy is what F4's Saga-status
+  screen leans on to tell a 422 business decline apart from a 502/503/429
+  infrastructure failure, per `README.md`'s own documented distinction ("a business
+  decline is a normal 200 response... only genuine infrastructure failures are
+  errors").
+- App shell: Material toolbar + side nav (Catalog / Cart / Orders / Admin), a global
+  `NotificationService` wrapping `MatSnackBar` that the error interceptor calls into.
+- `docs/adr/0028-frontend-state-management.md`: signals-over-NgRx decision (see §1).
+**Senior assessment:** does every HTTP call in the app go through the same interceptor
+chain (no service reaching for `HttpClient` with a raw absolute URL)? Does a 429 from
+inventory-service and a 422 from order-service surface as visibly *different* things
+to the user, not one generic "something went wrong" toast?
+
+### Phase F1 — Catalog Browse & Search
+**Concepts:** Signals-based component state (`signal`/`computed`), `OnPush` change
+detection everywhere, RxJS `debounceTime`/`distinctUntilChanged`/`switchMap` for
+search-as-you-type, a functional route resolver (`ResolveFn`) for product detail,
+consuming keyset (cursor-based) pagination from the client side.
+**Concrete work:**
+- `ProductService` (signals-backed): `products = signal<Product[]>([])`, filter state
+  as signals, a `computed` derived query-params object.
+- Search box wired through an RxJS pipeline (`debounceTime(300)` +
+  `distinctUntilChanged` + `switchMap` to the HTTP call), the *result* landed into a
+  signal via `toSignal` — deliberately shows RxJS and signals composing, not competing.
+- `/catalog` (grid + category/price/inStock filters + "load more" driven by
+  `nextCursor`/`hasMore` from catalog-service's response) and `/catalog/:sku` (detail,
+  loaded via a `ResolveFn` so the component never renders a half-loaded state).
+**Senior assessment:** does typing quickly in the search box cancel the previous
+in-flight request (`switchMap`), not race it? Does "load more" append rather than
+replace, and stop once `hasMore` is false?
+
+### Phase F2 — Cart
+**Concepts:** A signals-based store service as the single source of truth, optimistic
+UI updates with rollback on HTTP failure, RxJS `combineLatest`-style derivation for a
+nav-bar item-count badge.
+**Concrete work:**
+- `CartService`: `cart = signal<Cart>(...)`, `itemCount = computed(...)`. `addItem`
+  updates the signal immediately (optimistic), then reconciles with the server response
+  or rolls back and surfaces an error toast on failure — a genuine UX decision worth its
+  own short ADR entry (`docs/adr/0029-cart-optimistic-updates.md`), since cart-service's
+  own merge semantics (README: "merges to 5, doesn't overwrite") mean a naive
+  "just re-fetch" approach would flicker on every add.
+- `/cart` page: line items, quantity edit, remove, clear; nav toolbar badge bound to
+  `itemCount()`.
+**Senior assessment:** if the add-item call fails, does the UI cleanly revert to the
+prior state rather than showing a permanently-wrong count? Is the cart driven by one
+signal-based service, with no component holding its own duplicate copy of cart state?
+
+### Phase F3 — Pricing Quote Preview
+**Concepts:** Typed Reactive Forms, conditional cross-field validation, a debounced
+`computed`-style live-recalculation pattern.
+**Concrete work:**
+- A typed `FormGroup` for discount type + value + add-ons, with a custom validator that
+  mirrors pricing-service's own rule exactly (`discountValue` required for
+  `PERCENTAGE`/`FLAT_AMOUNT`, ignored for `NONE`/`BOGO`) — client-side validation as a
+  UX nicety, never a substitute for the server's own check.
+- Form value changes (debounced) trigger `POST /api/pricing/quote` and render a live
+  breakdown (subtotal, discount applied, add-on charges, total) before checkout.
+- Embedded as step 1 of the F4 checkout flow, not a standalone page.
+**Senior assessment:** does the UI's validation rule track the backend's rule closely
+enough that a user is never shown "valid" client-side and then rejected server-side for
+the same input?
+
+### Phase F4 — Checkout & Saga Status Tracking
+**Concepts:** RxJS polling (`interval` + `switchMap` + `takeWhile`) for an
+eventually-consistent async process, a status-timeline component, a functional route
+guard (`CanActivateFn`) preventing direct navigation to an order-confirmation route
+without a just-created order in state, distinguishing a synchronous business decline
+from an asynchronous compensation outcome.
+**Concrete work:**
+- `/checkout`: cart line items + F3's pricing quote + an "expedited" toggle →
+  `POST /api/orders/checkout`.
+  - A `422` (payment decline, e.g. the `100000.00` sentinel) is shown **immediately**,
+    inline, distinctly labeled as a business decline — not routed through the generic
+    error toast.
+  - A successful call returns `PAYMENT_CHARGED` and routes to `/orders/:id`.
+- `/orders/:id`: polls `GET /api/orders/{id}` on an interval, rendering a status
+  timeline (`PAYMENT_CHARGED → COMPLETED` or `PAYMENT_CHARGED → CANCELLED`) and stops
+  polling once the status is terminal (`takeWhile`). `CANCELLED` is rendered
+  distinctly from the F4 checkout page's immediate `422` — same end state
+  ("didn't get my order") but a genuinely different cause (async shipment failure +
+  refund vs. an upfront decline), which is exactly the distinction
+  `docs/adr/0019-async-shipment-step-and-kafka-listener-error-handling.md` documents on
+  the backend side.
+  - A `CanActivateFn` guard blocks direct URL entry to `/orders/:id` unless that id is
+    either in the current session's known-orders list (see F5) or the navigation came
+    from checkout — prevents a confusing "polling an order that was never mine" state.
+- `docs/adr/0030-saga-status-polling-ui.md`: why polling (simple, matches the backend's
+  own eventually-consistent design) rather than WebSockets/SSE here, and what would
+  change that call (a real notification-push requirement).
+**Senior assessment:** does the polling loop actually stop once the order reaches a
+terminal state (no runaway interval left ticking in the background)? Would a user
+looking at this screen understand *why* their order failed without reading a log file?
+
+### Phase F5 — Order History (scoped to what the backend actually supports)
+**Concepts:** `@defer` for below-the-fold lazy rendering, client-side persistence as a
+deliberate, documented workaround for a missing backend capability.
+**Concrete work:**
+- Because **no `GET /api/orders?customerId=...` endpoint exists**, this phase does not
+  invent one. Instead: every successful checkout's `orderId` is appended to a
+  `localStorage`-backed list keyed by the client's pseudo-`customerId` (see §2).
+  `/orders` lists those ids (most recent first) and re-fetches each one's current
+  status via the same `GET /api/orders/{id}` F4 already uses.
+- Explicitly documented as a client-side-only, single-browser view — clearing site
+  data loses the list, and it shows nothing from before this feature existed. If a real
+  "my orders" feature is ever wanted, the correct fix is a backend endpoint
+  (`order-service` already has `customerId` on every order row), tracked as a follow-up,
+  not solved by over-engineering the frontend around a gap that isn't the frontend's to
+  close.
+**Senior assessment:** is the localStorage-based limitation stated plainly in the UI
+itself (not just in a code comment), so a user doesn't mistake it for a real order
+history?
+
+### Phase F6 — Admin: Inventory Management
+**Concepts:** A lazy-loaded feature area behind a client-side-only route guard,
+reactive forms for create/decrement/release, explicit UX handling of a domain-specific
+`429` (not a generic retry-blindly pattern).
+**Concrete work:**
+- `/admin` lazy-loaded (`loadChildren`) behind a trivial `CanActivateFn` reading an
+  "admin mode" toggle in a signal-backed `AdminModeService` (persisted in
+  `sessionStorage`) — again, explicitly **not** security, just a way to keep
+  operational screens out of the default nav. Stated plainly in
+  `docs/adr/0031-admin-area-route-gating.md`.
+- `/admin/inventory`: search by SKU, create item, decrement, release — decrement's
+  `429` (from `SkuAdmissionGate`, README §3) is caught and rendered as "high contention
+  on this SKU right now, try again" with a manual retry button, not folded into the
+  generic error toast, since it's an expected, documented, non-error outcome
+  (`docs/adr/0010-sku-admission-gate.md`) rather than a failure.
+**Senior assessment:** would a user (or reviewer) reading the 429 case in the UI
+understand it's a deliberate load-shedding signal, not a bug?
+
+### Phase F7 — Admin: Bulk Import & Batch Operations
+**Concepts:** Real file upload via `FormData` + `HttpClient`'s event stream
+(`reportProgress: true`, `HttpEventType.UploadProgress`) for a genuine progress bar
+(not a promise-only `.subscribe()` that only reports done/fail), a simple
+job-trigger-and-poll admin dashboard.
+**Concrete work:**
+- `/admin/bulk-import`: a file picker (CSV) posting to
+  `POST /api/bulk-import/products` with a Material `mat-progress-bar` bound to real
+  upload-progress events, plus a table of `GET /api/bulk-import/staged-products`
+  refreshed after a successful upload.
+- `/admin/batch`: buttons/date-picker triggering
+  `POST /api/batch/settlement/run` / `run-partitioned` / `price-update/run`, and a
+  results table from `GET /api/batch/settlement/{date}`. Every settlement trigger uses
+  a fresh date suffix client-side (a small date-uniquing helper), mirroring the
+  backend's own documented need for a unique date per run
+  (`docs/adr/0026`'s `JobInstanceAlreadyCompleteException` note) — surfaced in the UI
+  as a disabled/regenerate control rather than letting a user hit the same documented
+  wall blindly.
+**Senior assessment:** does the progress bar reflect genuine upload progress (verified
+by uploading a large-enough file and watching it move incrementally), not a fake
+animated placeholder?
+
+### Phase F8 — Notifications Observability
+**Concepts:** A read-only polling feed that reinforces — rather than breaks — the
+backend's choreography design.
+**Concrete work:**
+- `/admin/notifications`: `GET /api/notifications/recent` on an interval, plus a
+  "trigger marketing blast" button (`POST /api/notifications/marketing-blast`)
+  demonstrating the virtual-threads-vs-platform-pool path
+  (`docs/adr/0022`) with real elapsed-time shown from the response.
+- Deliberately **no** "send order confirmation" button here — that path is only ever
+  triggered by order-service's Kafka event, by design
+  (`docs/adr/0023-choreography-for-notification-service.md`). This screen exists to
+  *observe* choreography happening, not to let the UI pretend it's the one driving it.
+**Senior assessment:** does this screen ever call anything that should only ever be
+Kafka-triggered? (It shouldn't — that's the point.)
+
+### Phase F9 — Cross-cutting hardening
+Mirrors the backend's Phase 11 — artifacts about the frontend, not a new screen.
+**Concrete work:**
+- Unit tests (Jasmine/Karma) for every signals-based service (`CartService`,
+  `ProductService`, the polling logic in F4) — these are the correctness claims worth
+  actually proving, same spirit as the backend's `*ConcurrencyTest` classes proving a
+  claim with exact numbers rather than "it seems to work."
+- One Playwright E2E smoke test covering the golden path end-to-end against the real
+  running stack: browse catalog → add to cart → get a pricing quote → checkout → poll
+  to a terminal order status.
+- An accessibility pass (Material handles most of this by default — verify focus
+  management on route change and form-field label associations weren't accidentally
+  broken).
+- `docs/adr/0032-frontend-error-taxonomy.md`: the single write-up of the
+  business/infrastructure/unknown error taxonomy F0 introduced and every later phase
+  leaned on — the frontend's equivalent of the backend's
+  "business decline vs infrastructure failure" distinction, stated once, referenced
+  everywhere.
+**Senior assessment:** could a new contributor read this ADR set and understand *why*
+the frontend is shaped the way it is, the same way the backend's ADR set already does?
+
+---
+
+## 5. Concept → phase traceability
+
+| Frontend concept | Landed in phase |
+|---|---|
+| Standalone bootstrap, no NgModules | F0 |
+| Functional HTTP interceptors | F0 |
+| Global error taxonomy (business/infrastructure/unknown) | F0, F9 |
+| Signals (`signal`/`computed`/`effect`) as app state | F1, F2, F4 |
+| RxJS composition (`debounceTime`, `switchMap`, `combineLatest`, `interval`+`takeWhile`) | F1, F2, F4 |
+| Functional route resolvers (`ResolveFn`) | F1 |
+| Keyset/cursor pagination (client-side consumption) | F1 |
+| Optimistic UI + rollback | F2 |
+| Typed Reactive Forms + conditional validation | F3 |
+| Async/eventually-consistent status polling | F4 |
+| Functional route guards (`CanActivateFn`) | F4, F6 |
+| `@defer` deferred rendering | F5 |
+| Documented client-side workaround for a missing backend capability | F5 |
+| Lazy-loaded feature areas (`loadChildren`) | F6 |
+| Domain-specific (non-generic) error handling (429 admission gate) | F6 |
+| File upload with real progress events | F7 |
+| Read-only observability of a choreography-driven backend | F8 |
+| Unit tests for signals-based services | F9 |
+| E2E smoke test (Playwright) | F9 |
+
+---
+
+## 6. Repo layout (target, once built)
+
+```
+shopsphere-ui/
+  angular.json
+  package.json
+  proxy.conf.json                 dev-server proxy → api-gateway :8081
+  src/
+    environments/
+    app/
+      app.config.ts                providers: router, http, animations
+      core/
+        interceptors/               base-url + error-normalization interceptors
+        services/                   NotificationService (MatSnackBar wrapper)
+        guards/                     admin-mode guard, order-confirmation guard
+      shared/                       reusable Material-based UI pieces
+      catalog/                      F1
+      cart/                         F2
+      pricing/                      F3 (embedded into checkout)
+      checkout/                     F4
+      orders/                       F4 detail + F5 history
+      admin/
+        inventory/                  F6
+        bulk-import/                F7
+        batch/                      F7
+        notifications/              F8
+  e2e/                              Playwright golden-path test, F9
+```
+
+---
+
+## 7. How to work this plan
+
+1. Build phases top to bottom — F2 (Cart) needs F1's product data; F3 (Pricing) and
+   F4 (Checkout) need F2's cart; F5 needs F4's order-detail view already built; F6-F8
+   (admin) have no dependency on F1-F5 and could be reordered earlier if there's a
+   reason to demo the admin/operational side first.
+2. Write each phase's ADR *before* writing its code, same discipline as the backend
+   plan.
+3. Each phase's "senior assessment" line is the definition of done — verified by
+   actually running the UI against the real, live backend stack (per `README.md §5`),
+   not just "it compiles and the unit tests pass."
