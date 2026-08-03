@@ -1,0 +1,69 @@
+<div class="catalog">
+  <aside class="catalog__filters">
+    <mat-form-field appearance="outline" class="catalog__filter-field">
+      <mat-label>Category</mat-label>
+      <input matInput [value]="filters().category" (input)="onCategoryInput($event)" placeholder="e.g. electronics" />
+    </mat-form-field>
+
+    <mat-form-field appearance="outline" class="catalog__filter-field">
+      <mat-label>Min price</mat-label>
+      <input
+        matInput
+        type="number"
+        min="0"
+        [value]="filters().minPrice ?? ''"
+        (input)="onMinPriceInput($event)"
+      />
+    </mat-form-field>
+
+    <mat-form-field appearance="outline" class="catalog__filter-field">
+      <mat-label>Max price</mat-label>
+      <input
+        matInput
+        type="number"
+        min="0"
+        [value]="filters().maxPrice ?? ''"
+        (input)="onMaxPriceInput($event)"
+      />
+    </mat-form-field>
+
+    <mat-slide-toggle [checked]="filters().inStock" (change)="onInStockToggle($event.checked)">
+      In stock only
+    </mat-slide-toggle>
+  </aside>
+
+  <section class="catalog__results">
+    @if (loading()) {
+      <mat-progress-bar mode="indeterminate" class="catalog__progress" />
+    }
+
+    @if (isEmpty()) {
+      <p class="catalog__empty">No products match these filters.</p>
+    }
+
+    <div class="catalog__grid">
+      @for (product of products(); track product.sku) {
+        <a class="catalog__card-link" [routerLink]="['/catalog', product.sku]">
+          <mat-card class="catalog__card" appearance="outlined">
+            <mat-card-header>
+              <mat-card-title>{{ product.name }}</mat-card-title>
+              <mat-card-subtitle>{{ product.category }}</mat-card-subtitle>
+            </mat-card-header>
+            <mat-card-content>
+              <p class="catalog__price">{{ product.price | currency }}</p>
+              <p [class.catalog__out-of-stock]="!product.inStock">
+                {{ product.inStock ? 'In stock' : 'Out of stock' }}
+              </p>
+            </mat-card-content>
+          </mat-card>
+        </a>
+      }
+    </div>
+
+    @if (hasMore()) {
+      <button mat-stroked-button class="catalog__load-more" [disabled]="loadingMore()" (click)="loadMore()">
+        {{ loadingMore() ? 'Loading…' : 'Load more' }}
+      </button>
+    }
+  </section>
+</div>

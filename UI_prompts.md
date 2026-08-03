@@ -14,7 +14,12 @@ Every prompt ends the same way on purpose: **no work is done until an ADR exists
 
 ## Phase F0 — Workspace, Shell & HTTP Foundation
 
-**Status: not started.**
+**Status: complete.** Built (Angular 19, Angular Material azure-blue theme, Signals
+per `docs/adr/0028`) and verified live: `ng build` compiles clean, and with
+config-server/discovery-server/api-gateway/catalog-service running,
+`http://localhost:4200/catalog-service/api/products` (through `proxy.conf.json`)
+returned the same real response as hitting api-gateway directly. The prompt below is
+kept as the historical record of what was asked for.
 
 ```
 Read ui-implementation-plan.md §1, §2, and Phase F0 — this is ShopSphere's new Angular
@@ -72,7 +77,20 @@ signals entirely.
 
 ## Phase F1 — Catalog Browse & Search
 
-**Status: not started.**
+**Status: complete.** Built and verified live against real seeded products (3 real
+products created via `POST /api/products`, filtered by category/inStock, keyset
+"load more" confirmed to correctly report `hasMore: false` once all rows returned,
+detail lookup including the 404 case). One correction found while implementing, not
+assumed from this prompt: catalog-service has **no free-text search endpoint** — only
+exact-match `category`, `minPrice`/`maxPrice`, and `inStock`. The debounced
+"search box" below shipped as a debounced **category filter** field instead; the
+RxJS debounce/cancel-in-flight composition is unchanged. The cancel-in-flight claim
+(no headless browser available in this environment to watch it happen in a real
+Network tab) is instead proven deterministically by `product.service.spec.ts` — a
+`fakeAsync`/`HttpTestingController` test asserting a stale request's `.cancelled`
+flag, verified to genuinely fail under `mergeMap` and pass under `switchMap`, not
+just assumed to pass. See `ui-implementation-plan.md`'s Phase F1 section for the full
+note. The prompt below is kept as the historical record of what was asked for.
 
 ```
 Read ui-implementation-plan.md Phase F1 — ShopSphere's Angular frontend. Phase F0

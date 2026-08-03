@@ -1,0 +1,17 @@
+.product-detail {
+  max-width: 560px;
+  margin: 24px;
+}
+
+.product-detail__price {
+  font-size: 1.25rem;
+  font-weight: 500;
+}
+
+.product-detail__out-of-stock {
+  color: #b3261e;
+}
+
+.product-detail__not-found {
+  padding: 24px;
+}

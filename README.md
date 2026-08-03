@@ -10,8 +10,8 @@ platform itself — what it is, how it's wired, and how to run it.
 inventory-service, pricing-service, order-service, payment-service, shipping-service,
 notification-service, bulk-import-service, batch-service, cross-cutting
 senior-engineering artifacts) complete. `shopsphere-ui` (the Angular frontend,
-[ui-implementation-plan.md](ui-implementation-plan.md)) has its Phase F0 (workspace,
-shell, HTTP interceptor chain) complete — see §7 below.**
+[ui-implementation-plan.md](ui-implementation-plan.md)) has Phase F0 (workspace, shell,
+HTTP interceptor chain) and Phase F1 (catalog browse/search) complete — see §7 below.**
 `config-server`, `discovery-server`, `api-gateway`, `catalog-service`,
 `inventory-service`, `cart-service`, `pricing-service`, `order-service`,
 `payment-service`, `shipping-service`, `notification-service`, `bulk-import-service`,
@@ -1047,17 +1047,26 @@ above.)
 
 ## 7. Frontend (`shopsphere-ui`)
 
-**Status: Phase F0 (Workspace, Shell & HTTP Foundation) complete**, per
-[ui-implementation-plan.md](ui-implementation-plan.md)'s Phase F0, and verified live
-against the real running backend (steps below). Angular 19, standalone components
-throughout, Angular Material (azure-blue prebuilt theme), Signals-based state (see
-[docs/adr/0028](docs/adr/0028-frontend-state-management.md) for why, over NgRx). The
-app shell (toolbar + side nav: Catalog/Cart/Orders/Admin), a shared HTTP interceptor
-chain (base-URL prefixing + a business/infrastructure/unknown error taxonomy backed by
-a `MatSnackBar`-based `NotificationService`), and a pseudo-`customerId` identity
-(localStorage-persisted, since this backend has no real auth anywhere) are all wired
-up. Catalog/Cart/Orders currently render placeholders — Phases F1 onward
-([UI_prompts.md](UI_prompts.md)) replace them with real screens one at a time.
+**Status: Phase F0 (Workspace, Shell & HTTP Foundation) and Phase F1 (Catalog Browse &
+Search) complete**, per [ui-implementation-plan.md](ui-implementation-plan.md), and
+verified live against the real running backend (steps below). Angular 19, standalone
+components throughout, Angular Material (azure-blue prebuilt theme), Signals-based
+state (see [docs/adr/0028](docs/adr/0028-frontend-state-management.md) for why, over
+NgRx). The app shell (toolbar + side nav: Catalog/Cart/Orders/Admin), a shared HTTP
+interceptor chain (base-URL prefixing + a business/infrastructure/unknown error
+taxonomy backed by a `MatSnackBar`-based `NotificationService`), and a
+pseudo-`customerId` identity (localStorage-persisted, since this backend has no real
+auth anywhere) are all wired up (Phase F0). `/catalog` (faceted search — category,
+price range, in-stock — debounced through RxJS `debounceTime`/`switchMap` so a fast
+second keystroke cancels the previous in-flight request, plus catalog-service's real
+keyset "load more" pagination) and `/catalog/:sku` (detail, loaded via a functional
+`ResolveFn`) are real screens now, lazy-loaded (`loadComponent`), backed by a
+Signals-based `ProductService` (Phase F1). **Note:** catalog-service has no free-text
+search endpoint (only exact-match `category`, `minPrice`/`maxPrice`, `inStock`) — the
+category field is a filter, not a substring search across name/description; see
+`ProductSpecifications` in catalog-service. Cart/Orders still render placeholders —
+Phases F2 onward ([UI_prompts.md](UI_prompts.md)) replace them with real screens one at
+a time.
 
 **Run it:**
 ```
@@ -1073,3 +1082,11 @@ with config-server/discovery-server/api-gateway/catalog-service all up, `curl
 http://localhost:4200/catalog-service/api/products` returns the same real response as
 hitting api-gateway directly — the proxy genuinely round-trips through the gateway's
 discovery-locator routing to a live service, not a mock.
+
+**Unit tests:** `cd shopsphere-ui && npx ng test --watch=false --browsers=ChromeHeadless`
+(needs a local Chrome install — Karma's default launcher needs a real browser binary).
+`product.service.spec.ts` proves, deterministically via `HttpTestingController` +
+`fakeAsync`, the one behavior no headless-browser tool in this environment could
+otherwise confirm: that a fast second filter change genuinely cancels the previous
+in-flight request (`switchMap`) rather than racing it — verified to actually fail (not
+just pass by construction) when `switchMap` was temporarily swapped for `mergeMap`.

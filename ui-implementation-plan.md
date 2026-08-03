@@ -138,6 +138,12 @@ endpoint anywhere. F5 (Order History) is scoped down accordingly — see F5 belo
 ## 4. Phased roadmap
 
 ### Phase F0 — Workspace, Shell & HTTP Foundation
+**Status: complete.** Built and verified live: `ng build` compiles clean, and with
+config-server/discovery-server/api-gateway/catalog-service all running,
+`http://localhost:4200/catalog-service/api/products` (through the dev-server proxy)
+returned the same real response as hitting api-gateway directly. Two ports collided
+with an unrelated project's processes during verification (not a ShopSphere issue) —
+resolved by stopping those processes. See `docs/adr/0028` for what shipped.
 **Concepts:** Standalone bootstrap (`bootstrapApplication`), functional HTTP
 interceptors, environment-based configuration, Angular Material theming, a global
 error/notification surface.
@@ -162,22 +168,49 @@ inventory-service and a 422 from order-service surface as visibly *different* th
 to the user, not one generic "something went wrong" toast?
 
 ### Phase F1 — Catalog Browse & Search
+**Status: complete.** Built and verified live against real seeded products through the
+dev-server proxy — category/price/in-stock filtering, keyset "load more", and
+sku-detail lookup (including the 404 case) all confirmed against real HTTP responses.
+One correction against the original plan text below, found by reading
+catalog-service's actual `ProductController`/`ProductSpecifications` rather than
+assuming: **there is no free-text search endpoint** — catalog-service only supports
+exact-match `category`, inclusive `minPrice`/`maxPrice`, and `inStock`. The "search box"
+described below is a debounced **category filter** field, not a substring search across
+name/description; the RxJS composition (debounce + cancel-in-flight) is real either
+way; a `docs/adr/0006-keyset-vs-offset-pagination.md`-style "add real full-text search"
+would be a backend-scope follow-up, not something to fake client-side.
 **Concepts:** Signals-based component state (`signal`/`computed`), `OnPush` change
 detection everywhere, RxJS `debounceTime`/`distinctUntilChanged`/`switchMap` for
-search-as-you-type, a functional route resolver (`ResolveFn`) for product detail,
+debounced filter changes, a functional route resolver (`ResolveFn`) for product detail,
 consuming keyset (cursor-based) pagination from the client side.
 **Concrete work:**
-- `ProductService` (signals-backed): `products = signal<Product[]>([])`, filter state
-  as signals, a `computed` derived query-params object.
-- Search box wired through an RxJS pipeline (`debounceTime(300)` +
-  `distinctUntilChanged` + `switchMap` to the HTTP call), the *result* landed into a
-  signal via `toSignal` — deliberately shows RxJS and signals composing, not competing.
-- `/catalog` (grid + category/price/inStock filters + "load more" driven by
+- `ProductService` (signals-backed): `products`/`hasMore`/`loading` as readonly
+  signals, one writable `filters` signal (category/minPrice/maxPrice/inStock), piped
+  through `toObservable` + `debounceTime(300)` + `distinctUntilChanged` + `switchMap`
+  to the HTTP call, landed back via `.subscribe()` (not `toSignal`, since "load more"
+  needs to *append* to the same signal rather than replace it — `toSignal` alone
+  can't express that without extra state anyway, so the service holds the writable
+  signal directly, per `docs/adr/0028`'s pattern).
+- `/catalog` (grid + category/price/inStock filter controls + "load more" driven by
   `nextCursor`/`hasMore` from catalog-service's response) and `/catalog/:sku` (detail,
-  loaded via a `ResolveFn` so the component never renders a half-loaded state).
-**Senior assessment:** does typing quickly in the search box cancel the previous
+  loaded via a `ResolveFn` so the component never renders a half-loaded state; a failed
+  lookup resolves to `null` and the component renders a "not found" state instead of
+  breaking navigation).
+**Senior assessment:** does typing quickly in the filter fields cancel the previous
 in-flight request (`switchMap`), not race it? Does "load more" append rather than
-replace, and stop once `hasMore` is false?
+replace, and stop once `hasMore` is false? Confirmed live against real data (3 seeded
+products, `hasMore: false` correctly reported once all rows returned). The
+cancel-in-flight claim specifically — no headless browser tool being available in this
+environment to watch a real Network tab — is instead proven deterministically by
+`product.service.spec.ts` (Jasmine/Karma, `HttpTestingController` + `fakeAsync`/`tick`):
+one test asserts `TestRequest.cancelled` is `true` for a stale in-flight request once a
+second filter change arrives, a second asserts debounceTime collapses several rapid
+changes into exactly one HTTP call. Both were confirmed to actually exercise the claim,
+not just look like they do — the cancellation test was verified to genuinely fail (with
+the expected message) when `switchMap` was temporarily swapped for `mergeMap` and pass
+again once reverted. Run with `cd shopsphere-ui && npx ng test --watch=false
+--browsers=ChromeHeadless` (Chrome must be installed locally; Karma's default
+`ChromeHeadless` launcher needs a real browser binary).
 
 ### Phase F2 — Cart
 **Concepts:** A signals-based store service as the single source of truth, optimistic

@@ -1,0 +1,23 @@
+@if (product(); as product) {
+  <mat-card class="product-detail" appearance="outlined">
+    <mat-card-header>
+      <mat-card-title>{{ product.name }}</mat-card-title>
+      <mat-card-subtitle>{{ product.sku }} &middot; {{ product.category }}</mat-card-subtitle>
+    </mat-card-header>
+    <mat-card-content>
+      <p>{{ product.description }}</p>
+      <p class="product-detail__price">{{ product.price | currency }}</p>
+      <p [class.product-detail__out-of-stock]="!product.inStock">
+        {{ product.inStock ? 'In stock (' + product.stockQuantity + ' available)' : 'Out of stock' }}
+      </p>
+    </mat-card-content>
+    <mat-card-actions>
+      <a mat-button routerLink="/catalog">&larr; Back to catalog</a>
+    </mat-card-actions>
+  </mat-card>
+} @else {
+  <div class="product-detail__not-found">
+    <p>No product found for this SKU.</p>
+    <a mat-button routerLink="/catalog">&larr; Back to catalog</a>
+  </div>
+}
