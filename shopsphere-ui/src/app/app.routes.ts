@@ -3,6 +3,7 @@ import { Routes } from '@angular/router';
 import { HomeComponent } from './pages/home/home.component';
 import { PlaceholderComponent } from './pages/placeholder/placeholder.component';
 import { productResolver } from './catalog/product-detail.resolver';
+import { orderConfirmationGuard } from './orders/order-confirmation.guard';
 
 export const routes: Routes = [
   { path: '', component: HomeComponent },
@@ -22,9 +23,19 @@ export const routes: Routes = [
     loadComponent: () => import('./cart/cart-page/cart-page.component').then(m => m.CartPageComponent),
   },
   {
+    path: 'checkout',
+    loadComponent: () => import('./checkout/checkout.component').then(m => m.CheckoutComponent),
+  },
+  {
+    path: 'orders/:id',
+    loadComponent: () =>
+      import('./orders/order-status/order-status.component').then(m => m.OrderStatusComponent),
+    canActivate: [orderConfirmationGuard],
+  },
+  {
     path: 'orders',
     component: PlaceholderComponent,
-    data: { title: 'Orders', phase: 'F4 / F5' },
+    data: { title: 'Order History', phase: 'F5' },
   },
   { path: '**', redirectTo: '' },
 ];

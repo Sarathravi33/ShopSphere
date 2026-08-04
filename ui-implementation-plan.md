@@ -297,35 +297,71 @@ by `TestBed.flushEffects()` alone — the latter only reaches root/service-scope
 signals from an injected service via `toObservable` in its own field initializers.
 
 ### Phase F4 — Checkout & Saga Status Tracking
+**Status: complete.** Built and verified live end to end against the real, full Saga
+stack (order-service, inventory-service, payment-service, shipping-service, the
+3-broker Kafka cluster) through the dev-server proxy — all three Saga outcomes hit for
+real, not simulated: (1) a happy-path checkout settled to `COMPLETED` within the first
+poll; (2) the `100000.00` decline sentinel returned a real `422` with body
+`{"error":"checkout saga failed for order ...: payment declined for amount
+100000.00"}`; (3) a `SIMULATE-SHIPPING-FAILURE` customerId returned `PAYMENT_CHARGED`
+synchronously, then settled to `CANCELLED` on the very next poll (retries + DLT +
+compensation already resolved by then).
+**Two real corrections found by testing against the actual backend, not assumed:**
+1. Order-service's `SagaFailedException`/`PricingRejectedException` both return
+   `Map.of("error", e.getMessage())` — the real decline reason lives under the key
+   `"error"`, not `"message"`/`"reason"` as F0's interceptor originally checked for.
+   Fixed `core/http/api-error.ts`'s `extractMessage` to also check `"error"` — without
+   this, the `422` case above would have shown a generic fallback instead of the real
+   Saga failure reason the plan's senior-assessment bar explicitly asks for.
+2. `PricingRejectedException` is a **400**, not 422, and is exactly as
+   business-decline-shaped as the 422 case ("nothing was reserved, nothing to
+   compensate") — `categorizeStatus` now treats 400 as `business` too, after checking
+   that every other 400 across this backend (catalog/cart/inventory's own validation
+   failures) is the same client-input-shaped outcome, never an infrastructure failure.
 **Concepts:** RxJS polling (`interval` + `switchMap` + `takeWhile`) for an
-eventually-consistent async process, a status-timeline component, a functional route
-guard (`CanActivateFn`) preventing direct navigation to an order-confirmation route
-without a just-created order in state, distinguishing a synchronous business decline
-from an asynchronous compensation outcome.
+eventually-consistent async process, a functional route guard (`CanActivateFn`)
+preventing direct navigation to an order-confirmation route without a just-created
+order in state, distinguishing a synchronous business decline from an asynchronous
+compensation outcome.
 **Concrete work:**
-- `/checkout`: cart line items + F3's pricing quote + an "expedited" toggle →
-  `POST /api/orders/checkout`.
-  - A `422` (payment decline, e.g. the `100000.00` sentinel) is shown **immediately**,
-    inline, distinctly labeled as a business decline — not routed through the generic
-    error toast.
-  - A successful call returns `PAYMENT_CHARGED` and routes to `/orders/:id`.
-- `/orders/:id`: polls `GET /api/orders/{id}` on an interval, rendering a status
-  timeline (`PAYMENT_CHARGED → COMPLETED` or `PAYMENT_CHARGED → CANCELLED`) and stops
-  polling once the status is terminal (`takeWhile`). `CANCELLED` is rendered
-  distinctly from the F4 checkout page's immediate `422` — same end state
-  ("didn't get my order") but a genuinely different cause (async shipment failure +
-  refund vs. an upfront decline), which is exactly the distinction
+- `/checkout` (`CheckoutComponent`): cart line items (via `EnrichedCartService`, F3) +
+  an embedded `<app-pricing-quote>` (the *same* component F3 built, read via
+  `@ViewChild` at submit time for the currently-selected discount/add-ons — not
+  duplicated) + an "expedited" toggle → `POST /api/orders/checkout`.
+  - A `business`-category error (400/422, per the corrected taxonomy above) is
+    rendered **immediately**, inline, with the real backend-provided reason — not
+    routed through the generic error toast.
+  - A successful call returns `PAYMENT_CHARGED` and navigates to `/orders/:id` with
+    router state `{ fromCheckout: true }`.
+- `/orders/:id` (`OrderStatusComponent`): polls `GET /api/orders/{id}` every 1500ms via
+  `interval` + `switchMap` + `takeWhile(status => !isTerminal(status), true)`, stopping
+  the instant the order reaches `COMPLETED` or `CANCELLED` — proven, not assumed, by
+  `order-status.component.spec.ts` (see below). `CANCELLED` is rendered with an
+  explicit "payment was refunded" message, distinct from `COMPLETED` — same end state
+  ("didn't get my order") as the checkout page's immediate decline, but a genuinely
+  different cause, matching the distinction
   `docs/adr/0019-async-shipment-step-and-kafka-listener-error-handling.md` documents on
   the backend side.
-  - A `CanActivateFn` guard blocks direct URL entry to `/orders/:id` unless that id is
-    either in the current session's known-orders list (see F5) or the navigation came
-    from checkout — prevents a confusing "polling an order that was never mine" state.
+  - `orderConfirmationGuard` (`CanActivateFn`) blocks direct URL entry / refresh /
+    bookmark unless `Router.getCurrentNavigation()`'s state carries `fromCheckout:
+    true` — exactly the "arrived via router navigation state from checkout" scope the
+    plan called for; F5 will extend this with the localStorage known-orders list.
 - `docs/adr/0030-saga-status-polling-ui.md`: why polling (simple, matches the backend's
-  own eventually-consistent design) rather than WebSockets/SSE here, and what would
-  change that call (a real notification-push requirement).
+  own eventually-consistent design) rather than WebSockets/SSE here, why `switchMap` at
+  the route-param level specifically, and why a single failed poll (`catchError(() =>
+  EMPTY)`) doesn't kill the whole loop.
 **Senior assessment:** does the polling loop actually stop once the order reaches a
-terminal state (no runaway interval left ticking in the background)? Would a user
-looking at this screen understand *why* their order failed without reading a log file?
+terminal state (no runaway interval left ticking in the background)? Proven
+deterministically by `order-status.component.spec.ts` (`HttpTestingController` +
+`fakeAsync`/`tick`) — three tests cover the `COMPLETED` path, the `CANCELLED`
+(compensation) path, and a transient-poll-failure case, each asserting **zero** further
+requests no matter how much additional virtual time elapses past the terminal state.
+Verified the tests are real (not passing by construction) by temporarily deleting the
+`takeWhile` call and confirming all three failed with the exact expected
+"found N, expected 0" message before restoring it. Would a user looking at this screen
+understand *why* their order failed without reading a log file? Yes — verified live
+with the real Saga failure reason surfacing inline on the checkout page (correction
+\#1 above) and the distinct "payment was refunded" message on a compensated order.
 
 ### Phase F5 — Order History (scoped to what the backend actually supports)
 **Concepts:** `@defer` for below-the-fold lazy rendering, client-side persistence as a

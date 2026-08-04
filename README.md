@@ -1048,7 +1048,8 @@ above.)
 ## 7. Frontend (`shopsphere-ui`)
 
 **Status: Phase F0 (Workspace, Shell & HTTP Foundation), Phase F1 (Catalog Browse &
-Search), Phase F2 (Cart), and Phase F3 (Pricing Quote Preview) complete**, per
+Search), Phase F2 (Cart), Phase F3 (Pricing Quote Preview), and Phase F4 (Checkout &
+Saga Status Tracking) complete**, per
 [ui-implementation-plan.md](ui-implementation-plan.md), and verified live against the
 real running backend (steps below). Angular 19, standalone components throughout,
 Angular Material (azure-blue prebuilt theme), Signals-based state (see
@@ -1073,8 +1074,20 @@ the toolbar's `matBadge` item-count badge — one source of truth, no duplicated
 (Phase F2). The cart page now also shows a live pricing quote (`PricingQuoteComponent`)
 — discount type/value + add-on checkboxes, debounced through RxJS `combineLatest` +
 `debounceTime`, calling `POST /api/pricing/quote` with real per-item prices sourced via
-a new shared `EnrichedCartService` (Phase F3). Orders still renders a placeholder —
-Phase F4 onward ([UI_prompts.md](UI_prompts.md)) replaces it with real screens.
+a new shared `EnrichedCartService` (Phase F3). `/checkout` (`CheckoutComponent`) and
+`/orders/:id` (`OrderStatusComponent`) are real now too — checkout embeds the *same*
+`PricingQuoteComponent` from F3 (read via `@ViewChild`, not duplicated) plus an
+expedited toggle, calls `POST /api/orders/checkout`, and renders a business-category
+decline (400/422) inline immediately; the order-confirmation page polls
+`GET /api/orders/{id}` every 1500ms (`interval` + `switchMap` + `takeWhile`) until the
+Saga reaches `COMPLETED` or `CANCELLED`, guarded by `orderConfirmationGuard` so a
+direct URL/refresh can't land there without having just checked out (Phase F4 —
+see [docs/adr/0030](docs/adr/0030-saga-status-polling-ui.md)). **Two real corrections
+found by testing against the live backend:** order-service's decline reason lives
+under the JSON key `"error"` (not `"message"`/`"reason"`), and `PricingRejectedException`
+(400) is exactly as business-decline-shaped as a 422 — both fixed in
+`core/http/api-error.ts`'s shared error taxonomy. Order history (a bare `/orders` list)
+still renders a placeholder — Phase F5 ([UI_prompts.md](UI_prompts.md)) replaces it.
 
 **Run it:**
 ```
@@ -1088,13 +1101,18 @@ first — `proxy.conf.json` forwards every backend-service path prefix
 the browser never needs api-gateway to emit CORS headers in local dev. The cart page
 additionally needs cart-service and Redis up (§5 step 6:
 `docker compose up -d redis` then start cart-service) and, for the pricing quote,
-pricing-service up (§5 step 7 — no infra dependency of its own). Verified live: with
-config-server/discovery-server/api-gateway/catalog-service/cart-service/pricing-service
-all up, `curl` through the dev-server proxy at the exact paths the app uses confirms
-catalog search, sku lookup, cart-service's add/merge/remove/clear semantics, and
-pricing-service's quote calculation (matching README's own documented example numbers
-exactly) all match the real backend — the proxy genuinely round-trips through the
-gateway's discovery-locator routing to live services, not a mock.
+pricing-service up (§5 step 7 — no infra dependency of its own). Checkout needs the
+full Saga stack: inventory-service, payment-service, shipping-service, and the
+3-broker Kafka cluster (§5 steps 5, 8-10) in addition to order-service itself. Verified
+live: with the entire stack up, `curl` through the dev-server proxy at the exact paths
+the app uses confirms catalog search, sku lookup, cart-service's add/merge/remove/clear
+semantics, pricing-service's quote calculation (matching README's own documented
+example numbers exactly), and — the real centerpiece — all three checkout Saga
+outcomes: a happy-path order settling to `COMPLETED`, the `100000.00` sentinel
+producing a real `422` with the actual Saga failure reason, and a
+`SIMULATE-SHIPPING-FAILURE` customerId settling to `CANCELLED` with a refund. The
+proxy genuinely round-trips through the gateway's discovery-locator routing to live
+services, not a mock.
 
 **Unit tests:** `cd shopsphere-ui && npx ng test --watch=false --browsers=ChromeHeadless`
 (needs a local Chrome install — Karma's default launcher needs a real browser binary).
@@ -1112,4 +1130,11 @@ when the cart is non-empty, all prices are resolved, and the form is valid, and 
 cancels a stale in-flight quote request the same way `switchMap` does in F1 — this is
 also where a real, non-obvious Angular testing gotcha was found and documented: a
 component-level `effect()` needs that component's own `fixture.detectChanges()`, not
-`TestBed.flushEffects()` alone, to actually run.
+`TestBed.flushEffects()` alone, to actually run. `order-status.component.spec.ts`
+proves the F4 centerpiece claim — that `/orders/:id`'s polling loop genuinely stops
+once the order reaches `COMPLETED`/`CANCELLED`, asserting zero further HTTP requests
+no matter how much additional virtual time elapses — verified to actually fail (with
+the exact expected message) when `takeWhile` was temporarily removed;
+`order-confirmation.guard.spec.ts` proves direct navigation without `fromCheckout`
+router state is blocked and redirected to `/cart`, while navigation carrying that
+state is allowed through.

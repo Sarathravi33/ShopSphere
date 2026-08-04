@@ -1,0 +1,27 @@
+<div class="checkout">
+  @if (cartEmpty()) {
+    <p class="checkout__empty">
+      Your cart is empty. <a routerLink="/catalog">Browse the catalog</a> to add something before checking out.
+    </p>
+  } @else {
+    <h1>Checkout</h1>
+
+    <app-pricing-quote />
+
+    <mat-checkbox [checked]="expedited()" (change)="toggleExpedited($event.checked)">
+      Expedited fulfillment
+    </mat-checkbox>
+
+    @if (declineMessage(); as decline) {
+      <p class="checkout__decline">{{ decline }}</p>
+    }
+
+    <button mat-raised-button color="primary" [disabled]="submitting()" (click)="placeOrder()">
+      @if (submitting()) {
+        <mat-spinner diameter="20" />
+      } @else {
+        Place order
+      }
+    </button>
+  }
+</div>

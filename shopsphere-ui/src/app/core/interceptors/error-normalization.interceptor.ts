@@ -51,7 +51,12 @@ function extractMessage(error: HttpErrorResponse): string | null {
     return body;
   }
   if (body && typeof body === 'object') {
-    const candidate = (body as Record<string, unknown>)['message'] ?? (body as Record<string, unknown>)['reason'];
+    // 'error' is order-service's own shape (SagaFailedException/PricingRejectedException
+    // both return Map.of("error", e.getMessage()) — the real decline reason, not the
+    // generic HTTP reason phrase Spring's default error body also happens to put under
+    // the same key when no custom handler exists).
+    const record = body as Record<string, unknown>;
+    const candidate = record['message'] ?? record['reason'] ?? record['error'];
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
       return candidate;
     }

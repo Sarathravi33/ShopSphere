@@ -1,0 +1,45 @@
+.order-status {
+  max-width: 560px;
+  margin: 24px;
+}
+
+.order-status__outcome {
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.order-status__outcome--completed {
+  color: #2e7d32;
+}
+
+.order-status__outcome--cancelled {
+  color: #b3261e;
+}
+
+.order-status__spinner {
+  display: inline-block;
+}
+
+.order-status__items {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 12px;
+}
+
+.order-status__items th,
+.order-status__items td {
+  text-align: left;
+  padding: 4px 8px 4px 0;
+}
+
+.order-status__total {
+  font-weight: 500;
+  margin-top: 12px;
+}
+
+.order-status__loading {
+  padding: 24px;
+  color: rgba(0, 0, 0, 0.6);
+}

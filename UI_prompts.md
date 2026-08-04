@@ -248,7 +248,22 @@ standard Reactive Forms, not a new architectural decision.
 
 ## Phase F4 — Checkout & Saga Status Tracking
 
-**Status: not started.**
+**Status: complete.** Built and verified live end to end against the real full Saga
+stack (order-service, inventory-service, payment-service, shipping-service, 3-broker
+Kafka) through the dev-server proxy — all three real Saga outcomes hit for real: a
+happy-path checkout settling to `COMPLETED`, the `100000.00` sentinel producing a real
+422, and a `SIMULATE-SHIPPING-FAILURE` customerId settling to `CANCELLED` with a
+refund. Two real corrections found while testing against the actual backend, not
+assumed from this prompt: (1) order-service's decline reason lives under the JSON key
+`"error"`, not `"message"`/`"reason"` — F0's `extractMessage` was missing it entirely,
+so the checkout page would have shown a generic fallback instead of the real Saga
+failure reason; (2) `PricingRejectedException` is a 400, not 422, and is exactly as
+business-decline-shaped — the shared error taxonomy (`core/http/api-error.ts`) now
+treats 400 as `business` too. See `ui-implementation-plan.md`'s Phase F4 section for
+the full note, including how `order-status.component.spec.ts` proves the polling-stops
+claim deterministically (and was verified to genuinely fail without `takeWhile`, the
+same rigor established in F1/F3). The prompt below is kept as the historical record of
+what was asked for.
 
 ```
 Read ui-implementation-plan.md Phase F4 — ShopSphere's Angular frontend. This is the

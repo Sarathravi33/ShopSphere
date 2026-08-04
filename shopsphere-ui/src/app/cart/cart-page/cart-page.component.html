@@ -56,6 +56,7 @@
     <div class="cart-page__footer">
       <span class="cart-page__grand-total">Total: {{ grandTotal() | currency }}</span>
       <button mat-stroked-button (click)="clear()">Clear cart</button>
+      <a mat-raised-button color="primary" routerLink="/checkout">Proceed to checkout</a>
     </div>
 
     <app-pricing-quote />

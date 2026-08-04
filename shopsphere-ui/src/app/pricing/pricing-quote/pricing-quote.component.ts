@@ -10,7 +10,12 @@ import { combineLatest, debounceTime, distinctUntilChanged, filter, map, startWi
 
 import { EnrichedCartLineItem, EnrichedCartService } from '../../cart/enriched-cart.service';
 import { discountValueRequiredValidator } from '../pricing-quote-form.validators';
-import { AddOn, DiscountType, PricingRequest, discountValueRequired as isDiscountValueRequired } from '../pricing.model';
+import {
+  DiscountType,
+  PricingRequest,
+  discountValueRequired as isDiscountValueRequired,
+  toAddOnList,
+} from '../pricing.model';
 import { PricingService } from '../pricing.service';
 
 interface PricingQuoteFormValue {
@@ -79,17 +84,6 @@ export class PricingQuoteComponent {
 }
 
 function buildPricingRequest(formValue: PricingQuoteFormValue, items: EnrichedCartLineItem[]): PricingRequest {
-  const addOns: AddOn[] = [];
-  if (formValue.giftWrap) {
-    addOns.push('GIFT_WRAP');
-  }
-  if (formValue.extendedWarranty) {
-    addOns.push('EXTENDED_WARRANTY');
-  }
-  if (formValue.insurance) {
-    addOns.push('INSURANCE');
-  }
-
   return {
     lineItems: items.map(item => ({
       productId: item.sku,
@@ -98,6 +92,6 @@ function buildPricingRequest(formValue: PricingQuoteFormValue, items: EnrichedCa
     })),
     discountType: formValue.discountType,
     discountValue: isDiscountValueRequired(formValue.discountType) ? formValue.discountValue : null,
-    addOns,
+    addOns: toAddOnList(formValue),
   };
 }

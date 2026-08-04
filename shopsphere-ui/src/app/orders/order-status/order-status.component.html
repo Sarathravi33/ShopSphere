@@ -1,0 +1,52 @@
+@if (order(); as order) {
+  <mat-card class="order-status" appearance="outlined">
+    <mat-card-header>
+      <mat-card-title>Order #{{ order.id }}</mat-card-title>
+      <mat-card-subtitle>{{ order.createdAt | date: 'medium' }}</mat-card-subtitle>
+    </mat-card-header>
+    <mat-card-content>
+      @switch (order.status) {
+        @case ('COMPLETED') {
+          <p class="order-status__outcome order-status__outcome--completed">Your order is complete!</p>
+        }
+        @case ('CANCELLED') {
+          <p class="order-status__outcome order-status__outcome--cancelled">
+            This order was cancelled — the shipment couldn't be created, and your payment was refunded.
+          </p>
+        }
+        @default {
+          <p class="order-status__outcome order-status__outcome--pending">
+            <mat-spinner diameter="18" class="order-status__spinner" />
+            Processing your order&hellip; ({{ order.status }})
+          </p>
+        }
+      }
+
+      <table class="order-status__items">
+        <thead>
+          <tr>
+            <th>Product</th>
+            <th>Qty</th>
+            <th>Unit price</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (item of order.items; track item.productId) {
+            <tr>
+              <td>{{ item.productId }}</td>
+              <td>{{ item.quantity }}</td>
+              <td>{{ item.unitPrice | currency }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+
+      <p class="order-status__total">Total: {{ order.totalAmount | currency }}</p>
+    </mat-card-content>
+    <mat-card-actions>
+      <a mat-button routerLink="/catalog">Continue shopping</a>
+    </mat-card-actions>
+  </mat-card>
+} @else {
+  <p class="order-status__loading">Loading order&hellip;</p>
+}
