@@ -1,0 +1,67 @@
+<div class="pricing-quote">
+  <h2>Quote</h2>
+
+  @if (cartEmpty()) {
+    <p class="pricing-quote__empty">Add items to your cart to see a quote.</p>
+  } @else {
+    <form [formGroup]="form" class="pricing-quote__form">
+      <mat-form-field appearance="outline" class="pricing-quote__field">
+        <mat-label>Discount</mat-label>
+        <mat-select formControlName="discountType">
+          <mat-option value="NONE">None</mat-option>
+          <mat-option value="PERCENTAGE">Percentage off</mat-option>
+          <mat-option value="FLAT_AMOUNT">Flat amount off</mat-option>
+          <mat-option value="BOGO">Buy one, get one</mat-option>
+        </mat-select>
+      </mat-form-field>
+
+      @if (discountValueRequired()) {
+        <mat-form-field appearance="outline" class="pricing-quote__field">
+          <mat-label>{{ form.controls.discountType.value === 'PERCENTAGE' ? 'Percentage (0-100)' : 'Amount' }}</mat-label>
+          <input matInput type="number" min="0" formControlName="discountValue" />
+        </mat-form-field>
+      } @else {
+        <p class="pricing-quote__hint">Discount value is ignored for this discount type.</p>
+      }
+
+      @if (form.hasError('discountValueRequired')) {
+        <p class="pricing-quote__error">A discount value is required for this discount type.</p>
+      }
+
+      <div class="pricing-quote__addons">
+        <mat-checkbox formControlName="giftWrap">Gift wrap</mat-checkbox>
+        <mat-checkbox formControlName="extendedWarranty">Extended warranty</mat-checkbox>
+        <mat-checkbox formControlName="insurance">Insurance</mat-checkbox>
+      </div>
+    </form>
+
+    @if (quote(); as quote) {
+      <dl class="pricing-quote__breakdown">
+        <div class="pricing-quote__row">
+          <dt>Subtotal</dt>
+          <dd>{{ quote.subtotal | currency }}</dd>
+        </div>
+        <div class="pricing-quote__row">
+          <dt>Discount</dt>
+          <dd>-{{ quote.discount | currency }}</dd>
+        </div>
+        <div class="pricing-quote__row">
+          <dt>After discount</dt>
+          <dd>{{ quote.afterDiscount | currency }}</dd>
+        </div>
+        @for (addOn of quote.addOns; track addOn.description) {
+          <div class="pricing-quote__row">
+            <dt>{{ addOn.description }}</dt>
+            <dd>{{ addOn.fee | currency }}</dd>
+          </div>
+        }
+        <div class="pricing-quote__row pricing-quote__row--total">
+          <dt>Total</dt>
+          <dd>{{ quote.total | currency }}</dd>
+        </div>
+      </dl>
+    } @else if (!form.hasError('discountValueRequired')) {
+      <p class="pricing-quote__loading">Calculating quote&hellip;</p>
+    }
+  }
+</div>

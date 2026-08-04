@@ -254,19 +254,47 @@ item is untouched; another proves `decrementItem` rolls back to the *full* prior
 snapshot (not just "undo the -1") when its second (re-add) call fails.
 
 ### Phase F3 — Pricing Quote Preview
+**Status: complete.** Built and verified live against real pricing-service responses
+through the dev-server proxy — a `NONE`/no-add-ons quote, a `PERCENTAGE 10% +
+GIFT_WRAP + INSURANCE` quote (matching README's own documented example numbers exactly:
+subtotal 39.98, discount 4.00, afterDiscount 35.98, total 44.96), and the `PERCENTAGE`
+with a missing `discountValue` correctly rejected with a real 400. One addition beyond
+the plan text below: since pricing-service needs real `unitPrice` per line item (it has
+no product data of its own) and F2's cart only knows `{sku: quantity}`, the quote
+preview operates on the current cart via a new shared `EnrichedCartService` (extracted
+from `CartPageComponent`'s own enrichment logic once a second consumer needed the same
+join) rather than a freestanding form disconnected from real data — genuinely embedding
+this on `/cart` for now (F4 will host the same component on `/checkout`, not duplicate
+it, once that route exists).
 **Concepts:** Typed Reactive Forms, conditional cross-field validation, a debounced
-`computed`-style live-recalculation pattern.
+live-recalculation pattern combining a form's `valueChanges` with the cart's signals
+via RxJS `combineLatest`.
 **Concrete work:**
-- A typed `FormGroup` for discount type + value + add-ons, with a custom validator that
-  mirrors pricing-service's own rule exactly (`discountValue` required for
+- A typed `FormGroup` (`discountType`, `discountValue`, three boolean add-on
+  controls) with `discountValueRequiredValidator` — a standalone, unit-tested pure
+  function mirroring pricing-service's own rule exactly (`discountValue` required for
   `PERCENTAGE`/`FLAT_AMOUNT`, ignored for `NONE`/`BOGO`) — client-side validation as a
-  UX nicety, never a substitute for the server's own check.
-- Form value changes (debounced) trigger `POST /api/pricing/quote` and render a live
-  breakdown (subtotal, discount applied, add-on charges, total) before checkout.
-- Embedded as step 1 of the F4 checkout flow, not a standalone page.
+  UX nicety, never a substitute for the server's own check (proven still enforced
+  server-side above).
+- `PricingQuoteComponent`: `combineLatest([formValue$, cartLineItems$, cartResolved$])`
+  → `debounceTime(300)` → filtered on form validity and all cart items having a
+  resolved price → `switchMap` to `PricingService.quote()`, rendering subtotal/
+  discount/afterDiscount/add-on lines/total.
+- Embedded on `/cart` (via `CartPageComponent`), not yet on a dedicated checkout page —
+  F4 builds that page and hosts this same component there.
 **Senior assessment:** does the UI's validation rule track the backend's rule closely
 enough that a user is never shown "valid" client-side and then rejected server-side for
-the same input?
+the same input? Verified by construction, not just inspection — both the validator and
+the request-building logic import the *same* `discountValueRequired()` function from
+`pricing.model.ts`, so the two can't silently drift apart. A genuinely non-obvious
+testing gotcha found while writing `pricing-quote.component.spec.ts`: a component-level
+`effect()` (what `toObservable(this.enrichedCart.lineItems)` creates as a field
+initializer) is only flushed by that component's own `fixture.detectChanges()`, **not**
+by `TestBed.flushEffects()` alone — the latter only reaches root/service-scoped effects
+(confirmed by instrumenting each source stream with `tap(console.warn)`: the plain RxJS
+`formValue$` always emitted, the two `toObservable`-backed streams never did until
+`detectChanges()` was added). Worth remembering for any future component that composes
+signals from an injected service via `toObservable` in its own field initializers.
 
 ### Phase F4 — Checkout & Saga Status Tracking
 **Concepts:** RxJS polling (`interval` + `switchMap` + `takeWhile`) for an

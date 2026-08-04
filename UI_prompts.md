@@ -194,7 +194,21 @@ generic "optimistic UI is good practice" statement.
 
 ## Phase F3 — Pricing Quote Preview
 
-**Status: not started.**
+**Status: complete.** Built and verified live against real pricing-service responses
+through the dev-server proxy, matching README's own documented example numbers exactly
+(PERCENTAGE 10% + GIFT_WRAP + INSURANCE → subtotal 39.98, discount 4.00, afterDiscount
+35.98, total 44.96), plus the missing-`discountValue` 400 case. One addition beyond
+this prompt: since pricing-service needs real per-item `unitPrice` and F2's cart only
+knows `{sku: quantity}`, a new shared `EnrichedCartService` (extracted from
+`CartPageComponent`'s own F2 enrichment logic once a second consumer needed the same
+cart+catalog join) backs the quote instead of a freestanding form. Embedded on `/cart`
+for now (F4 will host the same component on `/checkout`, not duplicate it). A real,
+non-obvious testing gotcha found and fixed: a component-level `effect()`
+(`toObservable(...)` in a component's own field initializer) is flushed by that
+component's `fixture.detectChanges()`, **not** by `TestBed.flushEffects()` alone —
+confirmed by temporarily instrumenting each source stream with `tap(console.warn)`.
+See `ui-implementation-plan.md`'s Phase F3 section for the full note. The prompt below
+is kept as the historical record of what was asked for.
 
 ```
 Read ui-implementation-plan.md Phase F3 — ShopSphere's Angular frontend. Phases F0-F2

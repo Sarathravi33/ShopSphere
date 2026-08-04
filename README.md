@@ -1048,7 +1048,7 @@ above.)
 ## 7. Frontend (`shopsphere-ui`)
 
 **Status: Phase F0 (Workspace, Shell & HTTP Foundation), Phase F1 (Catalog Browse &
-Search), and Phase F2 (Cart) complete**, per
+Search), Phase F2 (Cart), and Phase F3 (Pricing Quote Preview) complete**, per
 [ui-implementation-plan.md](ui-implementation-plan.md), and verified live against the
 real running backend (steps below). Angular 19, standalone components throughout,
 Angular Material (azure-blue prebuilt theme), Signals-based state (see
@@ -1070,8 +1070,11 @@ Signals-based `CartService` (optimistic add/remove/clear/decrement with rollback
 failure — see [docs/adr/0029](docs/adr/0029-cart-optimistic-updates.md)) drives both
 the cart table (enriched with product names/prices via `ProductService.getBySku`) and
 the toolbar's `matBadge` item-count badge — one source of truth, no duplicated state
-(Phase F2). Orders still renders a placeholder — Phase F4 onward
-([UI_prompts.md](UI_prompts.md)) replaces it with real screens.
+(Phase F2). The cart page now also shows a live pricing quote (`PricingQuoteComponent`)
+— discount type/value + add-on checkboxes, debounced through RxJS `combineLatest` +
+`debounceTime`, calling `POST /api/pricing/quote` with real per-item prices sourced via
+a new shared `EnrichedCartService` (Phase F3). Orders still renders a placeholder —
+Phase F4 onward ([UI_prompts.md](UI_prompts.md)) replaces it with real screens.
 
 **Run it:**
 ```
@@ -1084,12 +1087,14 @@ first — `proxy.conf.json` forwards every backend-service path prefix
 (`/catalog-service`, `/cart-service`, etc.) to `http://localhost:8081` server-side, so
 the browser never needs api-gateway to emit CORS headers in local dev. The cart page
 additionally needs cart-service and Redis up (§5 step 6:
-`docker compose up -d redis` then start cart-service). Verified live: with
-config-server/discovery-server/api-gateway/catalog-service/cart-service all up, `curl`
-through the dev-server proxy at the exact paths the app uses confirms catalog search,
-sku lookup, and cart-service's add/merge/remove/clear semantics all match the real
-backend exactly — the proxy genuinely round-trips through the gateway's
-discovery-locator routing to live services, not a mock.
+`docker compose up -d redis` then start cart-service) and, for the pricing quote,
+pricing-service up (§5 step 7 — no infra dependency of its own). Verified live: with
+config-server/discovery-server/api-gateway/catalog-service/cart-service/pricing-service
+all up, `curl` through the dev-server proxy at the exact paths the app uses confirms
+catalog search, sku lookup, cart-service's add/merge/remove/clear semantics, and
+pricing-service's quote calculation (matching README's own documented example numbers
+exactly) all match the real backend — the proxy genuinely round-trips through the
+gateway's discovery-locator routing to live services, not a mock.
 
 **Unit tests:** `cd shopsphere-ui && npx ng test --watch=false --browsers=ChromeHeadless`
 (needs a local Chrome install — Karma's default launcher needs a real browser binary).
@@ -1100,4 +1105,11 @@ construction) when the behavior under test was temporarily broken:
 previous in-flight request (`switchMap`) rather than racing it; `cart.service.spec.ts`
 proves `CartService` rolls back to the exact prior snapshot — not just "undo the local
 edit" — when a mutation's HTTP call fails, including the two-call compound
-`decrementItem` operation (see `docs/adr/0029`).
+`decrementItem` operation (see `docs/adr/0029`); `pricing-quote-form.validators.spec.ts`
+table-tests the discount-value-required rule against every `DiscountType`;
+`pricing-quote.component.spec.ts` proves the debounced live-quote pipeline only fires
+when the cart is non-empty, all prices are resolved, and the form is valid, and that it
+cancels a stale in-flight quote request the same way `switchMap` does in F1 — this is
+also where a real, non-obvious Angular testing gotcha was found and documented: a
+component-level `effect()` needs that component's own `fixture.detectChanges()`, not
+`TestBed.flushEffects()` alone, to actually run.
