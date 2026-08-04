@@ -38,8 +38,16 @@
       </a>
       @if (adminModeService.enabled()) {
         <a mat-list-item routerLink="/admin/inventory" routerLinkActive="app-shell__nav-link--active">
-          <mat-icon matListItemIcon>admin_panel_settings</mat-icon>
-          <span matListItemTitle>Admin</span>
+          <mat-icon matListItemIcon>inventory_2</mat-icon>
+          <span matListItemTitle>Admin: Inventory</span>
+        </a>
+        <a mat-list-item routerLink="/admin/bulk-import" routerLinkActive="app-shell__nav-link--active">
+          <mat-icon matListItemIcon>upload_file</mat-icon>
+          <span matListItemTitle>Admin: Bulk Import</span>
+        </a>
+        <a mat-list-item routerLink="/admin/batch" routerLinkActive="app-shell__nav-link--active">
+          <mat-icon matListItemIcon>schedule</mat-icon>
+          <span matListItemTitle>Admin: Batch</span>
         </a>
       }
     </mat-nav-list>

@@ -429,7 +429,22 @@ not a security boundary, and why that's an acceptable scope decision for this pr
 
 ## Phase F7 — Admin: Bulk Import & Batch Operations
 
-**Status: not started.**
+**Status: complete.** Built and verified live against real bulk-import-service and
+batch-service through the dev-server proxy: a real 2-row CSV uploaded and imported,
+the staged-products table populated with the real result, all four batch endpoints
+exercised, and — the specific claim this phase cares about — re-running settlement
+for the same date produced a genuine `409`, confirming the exact status code the
+conflict handling checks for. Two corrections found while implementing, not assumed
+from this prompt: (1) the REST endpoints take only a `date` query param, no
+per-call "suffix" — the actual uniquing mechanism is a genuinely fresh *date value*
+generated client-side (matching this project's own Postman-collection convention),
+not a date+suffix string; (2) 409 was still categorized `unknown` in the shared error
+taxonomy despite an F6 comment already assuming otherwise — fixed `categorizeStatus`
+to include it alongside 400/422, consistent with how 409 is used uniformly across
+this backend (catalog/inventory's "already exists," inventory's "insufficient
+stock," batch's `JobInstanceAlreadyCompleteException`). See
+`ui-implementation-plan.md`'s Phase F7 section for the full note. The prompt below is
+kept as the historical record of what was asked for.
 
 ```
 Read ui-implementation-plan.md Phase F7 — ShopSphere's Angular frontend. Phases F0-F6

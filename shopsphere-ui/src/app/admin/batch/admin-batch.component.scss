@@ -1,0 +1,62 @@
+.admin-batch {
+  padding: 24px;
+  max-width: 760px;
+}
+
+.admin-batch__disclaimer {
+  font-size: 0.85rem;
+  color: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.04);
+  padding: 8px 12px;
+  border-radius: 4px;
+}
+
+.admin-batch__section {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.admin-batch__date-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.admin-batch__hint {
+  font-size: 0.8rem;
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.admin-batch__actions {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.admin-batch__conflict {
+  background: #fff4e5;
+  border: 1px solid #f0b429;
+  border-radius: 4px;
+  padding: 8px 12px;
+  margin-top: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-batch__run-summary {
+  margin-top: 12px;
+  font-size: 0.9rem;
+}
+
+.admin-batch__table {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.admin-batch__empty {
+  color: rgba(0, 0, 0, 0.6);
+}

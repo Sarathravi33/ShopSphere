@@ -1049,10 +1049,10 @@ above.)
 
 **Status: Phase F0 (Workspace, Shell & HTTP Foundation), Phase F1 (Catalog Browse &
 Search), Phase F2 (Cart), Phase F3 (Pricing Quote Preview), Phase F4 (Checkout & Saga
-Status Tracking), Phase F5 (Order History), and Phase F6 (Admin: Inventory
-Management) complete**, per [ui-implementation-plan.md](ui-implementation-plan.md),
-and verified live against the real running backend (steps below). Angular 19,
-standalone components throughout,
+Status Tracking), Phase F5 (Order History), Phase F6 (Admin: Inventory Management),
+and Phase F7 (Admin: Bulk Import & Batch Operations) complete**, per
+[ui-implementation-plan.md](ui-implementation-plan.md), and verified live against the
+real running backend (steps below). Angular 19, standalone components throughout,
 Angular Material (azure-blue prebuilt theme), Signals-based state (see
 [docs/adr/0028](docs/adr/0028-frontend-state-management.md) for why, over NgRx). The
 app shell (toolbar + side nav: Catalog/Cart/Orders/Admin), a shared HTTP interceptor
@@ -1104,7 +1104,19 @@ backend has no authentication anywhere — see
 [docs/adr/0031](docs/adr/0031-admin-area-route-gating.md)). Decrement's `429`
 (`SkuAdmissionGate` admission-gate rejection) gets its own inline "high contention,
 try again" message with a retry button, distinct from the generic infrastructure
-toast (Phase F6).
+toast (Phase F6). `/admin/bulk-import` (`BulkImportAdminComponent`) and `/admin/batch`
+(`AdminBatchComponent`) are real now too: a real CSV upload with genuine
+`HttpEventType.UploadProgress`-driven progress against bulk-import-service, and all
+three batch-service Job triggers plus the settlement results table — a client-side
+`generateFreshSettlementDate()` helper avoids the documented
+`JobInstanceAlreadyCompleteException` wall by default, and the `409` case (when it
+does happen) is explained inline with a "generate a fresh date" control rather than
+shown as a generic failure (Phase F7). **A related taxonomy correction:** `409` is
+now categorized `business` (not `unknown`) in the shared error taxonomy — it's used
+uniformly across this backend for "already exists"/"conflict, expected" outcomes
+(catalog/inventory's create endpoints, inventory's insufficient-stock case, and now
+batch's `JobInstanceAlreadyCompleteException`), never a genuine infrastructure
+failure.
 
 **Run it:**
 ```
@@ -1131,13 +1143,18 @@ producing a real `422` with the actual Saga failure reason, and a
 (Phase F5) both of those same order ids still resolving correctly via
 `GET /api/orders/{id}` afterward — the exact call each `/orders` row makes; and
 (Phase F6) inventory-service's create/look-up/decrement/release/404 all confirmed
-against real HTTP responses. **One honest limitation:** a real `429` from
-`SkuAdmissionGate` could not be reliably reproduced via shell-spawned `curl`
-concurrency in this environment (each `curl` call is a fresh OS process, staggering
-actual arrival at the server) — the mechanism itself is already proven real at the
-backend level, and the frontend's specific handling of it is instead proven
-deterministically by a unit test (below). The proxy genuinely round-trips through the
-gateway's discovery-locator routing to live services, not a mock.
+against real HTTP responses; and (Phase F7) a real 2-row CSV uploaded and imported
+into bulk-import-service, all four batch-service endpoints exercised for real
+(`run`/`run-partitioned`/`price-update/run` each returning a real `COMPLETED`
+`JobRunSummary`), and — deliberately re-running settlement for the same date — a
+genuine `409` confirming the exact status code the UI's conflict handling checks for.
+**One honest limitation:** a real `429` from `SkuAdmissionGate` could not be reliably
+reproduced via shell-spawned `curl` concurrency in this environment (each `curl` call
+is a fresh OS process, staggering actual arrival at the server) — the mechanism
+itself is already proven real at the backend level, and the frontend's specific
+handling of it is instead proven deterministically by a unit test (below). The proxy
+genuinely round-trips through the gateway's discovery-locator routing to live
+services, not a mock.
 
 **Unit tests:** `cd shopsphere-ui && npx ng test --watch=false --browsers=ChromeHeadless`
 (needs a local Chrome install — Karma's default launcher needs a real browser binary).
@@ -1172,4 +1189,13 @@ F6) proves the admin-area guard's block/allow branches; `admin-inventory.compone
 proves the 429-on-decrement case sets a specific, retry-able message that a different
 failure (e.g. insufficient stock, 409) does not — confirmed to genuinely depend on the
 exact status-code check by temporarily pointing it at an unreachable value and
-watching the test fail before restoring it.
+watching the test fail before restoring it. `bulk-import-admin.component.spec.ts`
+(Phase F7) proves upload progress tracks real `HttpEventType.UploadProgress` events
+(two distinct events, 25% then 75%) rather than a fake animation, and that
+`reportProgress: true` is genuinely set on the request; `admin-batch.component.spec.ts`
+proves a `409` on a settlement trigger renders the specific "already ran... try a
+different date" message, and `fresh-settlement-date.spec.ts` proves the date-uniquing
+helper produces a valid past date that's genuinely randomized across calls — all three
+confirmed to actually depend on the behavior under test by temporarily breaking it and
+watching the corresponding test fail before restoring it, the same rigor applied
+throughout this plan.

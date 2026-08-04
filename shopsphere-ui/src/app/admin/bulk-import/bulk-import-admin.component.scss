@@ -1,0 +1,36 @@
+.bulk-import {
+  padding: 24px;
+  max-width: 720px;
+}
+
+.bulk-import__section {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.bulk-import__progress {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  max-width: 320px;
+}
+
+.bulk-import__stats {
+  margin-top: 12px;
+  font-size: 0.9rem;
+}
+
+.bulk-import__stats p {
+  margin: 2px 0;
+}
+
+.bulk-import__table {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.bulk-import__empty {
+  color: rgba(0, 0, 0, 0.6);
+}

@@ -1,0 +1,72 @@
+<div class="bulk-import">
+  <h1>Admin — Bulk Import</h1>
+
+  <section class="bulk-import__section">
+    <h2>Upload product CSV</h2>
+    <input type="file" accept=".csv" (change)="onFileSelected($event)" />
+    <button
+      mat-raised-button
+      color="primary"
+      [disabled]="!selectedFile() || uploading()"
+      (click)="upload()"
+    >
+      Upload
+    </button>
+
+    @if (uploadProgress() !== null) {
+      <div class="bulk-import__progress">
+        <mat-progress-bar mode="determinate" [value]="uploadProgress()" />
+        <span>{{ uploadProgress() }}%</span>
+      </div>
+    }
+
+    @if (importStats(); as stats) {
+      <div class="bulk-import__stats">
+        <p>Rows read: {{ stats.rowsRead }}</p>
+        <p>Rows imported: {{ stats.rowsImported }}</p>
+        <p>Rows skipped: {{ stats.rowsSkipped }}</p>
+        <p>Elapsed: {{ stats.elapsedMillis }} ms</p>
+      </div>
+    }
+  </section>
+
+  <section class="bulk-import__section">
+    <h2>Recently staged products</h2>
+    <table mat-table [dataSource]="stagedProducts()" class="bulk-import__table">
+      <ng-container matColumnDef="sku">
+        <th mat-header-cell *matHeaderCellDef>SKU</th>
+        <td mat-cell *matCellDef="let row">{{ row.sku }}</td>
+      </ng-container>
+      <ng-container matColumnDef="name">
+        <th mat-header-cell *matHeaderCellDef>Name</th>
+        <td mat-cell *matCellDef="let row">{{ row.name }}</td>
+      </ng-container>
+      <ng-container matColumnDef="category">
+        <th mat-header-cell *matHeaderCellDef>Category</th>
+        <td mat-cell *matCellDef="let row">{{ row.category }}</td>
+      </ng-container>
+      <ng-container matColumnDef="price">
+        <th mat-header-cell *matHeaderCellDef>Price</th>
+        <td mat-cell *matCellDef="let row">{{ row.price | currency }}</td>
+      </ng-container>
+      <ng-container matColumnDef="stockQuantity">
+        <th mat-header-cell *matHeaderCellDef>Stock</th>
+        <td mat-cell *matCellDef="let row">{{ row.stockQuantity }}</td>
+      </ng-container>
+      <ng-container matColumnDef="sourceFile">
+        <th mat-header-cell *matHeaderCellDef>Source file</th>
+        <td mat-cell *matCellDef="let row">{{ row.sourceFile }}</td>
+      </ng-container>
+      <ng-container matColumnDef="importedAt">
+        <th mat-header-cell *matHeaderCellDef>Imported</th>
+        <td mat-cell *matCellDef="let row">{{ row.importedAt | date: 'medium' }}</td>
+      </ng-container>
+
+      <tr mat-header-row *matHeaderRowDef="displayedColumns"></tr>
+      <tr mat-row *matRowDef="let row; columns: displayedColumns"></tr>
+    </table>
+    @if (stagedProducts().length === 0) {
+      <p class="bulk-import__empty">No staged rows yet.</p>
+    }
+  </section>
+</div>
