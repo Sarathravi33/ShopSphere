@@ -1,0 +1,29 @@
+<div class="order-history">
+  <h1>Order History</h1>
+
+  <p class="order-history__disclaimer">
+    This list only remembers orders placed from <strong>this browser</strong> — it's
+    stored locally, not on the server. Clearing your browser's site data will erase it,
+    and it won't show orders placed before this feature existed or from a different
+    browser or device.
+  </p>
+
+  @if (orderIds().length === 0) {
+    <p class="order-history__empty">
+      No orders placed from this browser yet. <a routerLink="/catalog">Browse the catalog</a>
+      to place one.
+    </p>
+  } @else {
+    <div class="order-history__list">
+      @for (id of orderIds(); track id) {
+        @defer (on viewport) {
+          <app-order-history-row [orderId]="id" />
+        } @placeholder {
+          <div class="order-history__skeleton">Order #{{ id }}</div>
+        } @loading (minimum 100ms) {
+          <div class="order-history__skeleton">Loading order #{{ id }}&hellip;</div>
+        }
+      }
+    </div>
+  }
+</div>

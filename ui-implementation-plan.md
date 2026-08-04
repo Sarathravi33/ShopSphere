@@ -364,23 +364,51 @@ with the real Saga failure reason surfacing inline on the checkout page (correct
 \#1 above) and the distinct "payment was refunded" message on a compensated order.
 
 ### Phase F5 — Order History (scoped to what the backend actually supports)
+**Status: complete.** Built and verified live: `/orders` serves through the SPA shell,
+and `GET /api/orders/{id}` for two real order ids created during F4's own live
+checkout runs (one `COMPLETED`, one `CANCELLED`) still resolve correctly through the
+dev-server proxy — the exact call `OrderHistoryRowComponent` makes. F5 introduces no
+new backend surface at all (deliberately — see below), so there is nothing further to
+verify against a live service beyond confirming that reused endpoint still behaves;
+the genuinely new logic here (localStorage read/write, the guard's extra branch,
+`@defer`'s viewport trigger) is client-side-only and fully covered by deterministic
+unit tests (see below) — unlike F1/F3/F4's polling/debounce timing claims, there's no
+"can't observe this in a browser" gap to flag here, since none of this logic has a
+timing subtlety a plain unit test can't already exercise directly.
 **Concepts:** `@defer` for below-the-fold lazy rendering, client-side persistence as a
 deliberate, documented workaround for a missing backend capability.
 **Concrete work:**
 - Because **no `GET /api/orders?customerId=...` endpoint exists**, this phase does not
   invent one. Instead: every successful checkout's `orderId` is appended to a
-  `localStorage`-backed list keyed by the client's pseudo-`customerId` (see §2).
-  `/orders` lists those ids (most recent first) and re-fetches each one's current
-  status via the same `GET /api/orders/{id}` F4 already uses.
-- Explicitly documented as a client-side-only, single-browser view — clearing site
-  data loses the list, and it shows nothing from before this feature existed. If a real
-  "my orders" feature is ever wanted, the correct fix is a backend endpoint
-  (`order-service` already has `customerId` on every order row), tracked as a follow-up,
-  not solved by over-engineering the frontend around a gap that isn't the frontend's to
-  close.
+  `localStorage`-backed list keyed by the client's pseudo-`customerId` (see §2),
+  via a new `OrderHistoryService`. `/orders` (`OrderHistoryComponent`) lists those ids
+  (most recent first) and re-fetches each one's current status via the same
+  `GET /api/orders/{id}` F4 already uses — one `OrderHistoryRowComponent` per id,
+  each deferred with `@defer (on viewport)` so a long history doesn't fire a burst of
+  simultaneous requests on page load; only rows actually scrolled into view fetch.
+- `orderConfirmationGuard` (F4) is extended with a second branch: navigation to
+  `/orders/:id` is now also allowed when the id is already in
+  `OrderHistoryService`'s known-orders list (not only when router state carries
+  `fromCheckout: true`) — e.g. clicking through from `/orders` itself, or revisiting a
+  link to an order this browser genuinely placed before.
+- Explicitly documented as a client-side-only, single-browser view, **stated plainly
+  in the page itself** (not just a code comment) — clearing site data loses the list,
+  and it shows nothing from before this feature existed or from a different
+  browser/device. If a real "my orders" feature is ever wanted, the correct fix is a
+  backend endpoint (`order-service` already has `customerId` on every order row),
+  tracked as a follow-up, not solved by over-engineering the frontend around a gap
+  that isn't the frontend's to close.
 **Senior assessment:** is the localStorage-based limitation stated plainly in the UI
 itself (not just in a code comment), so a user doesn't mistake it for a real order
-history?
+history? Yes — `OrderHistoryComponent`'s template renders the disclaimer as visible
+page content, not a tooltip or a comment. Proven, not just written: `order-history.service.spec.ts`
+(4 tests) covers the localStorage round-trip (including "a fresh instance reads the
+same persisted list," simulating a page reload) and the move-to-front-on-re-add
+dedupe behavior; `order-confirmation.guard.spec.ts`'s new third test (and the other
+two, updated to supply a real route snapshot) proves the guard's new branch —
+confirmed to actually depend on it, not pass by construction, by temporarily
+short-circuiting the check to `false` and watching that specific test fail before
+restoring it.
 
 ### Phase F6 — Admin: Inventory Management
 **Concepts:** A lazy-loaded feature area behind a client-side-only route guard,

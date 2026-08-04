@@ -10,6 +10,7 @@ import { CustomerIdService } from '../core/services/customer-id.service';
 import { PricingQuoteComponent } from '../pricing/pricing-quote/pricing-quote.component';
 import { discountValueRequired, toAddOnList } from '../pricing/pricing.model';
 import { CheckoutRequest } from '../orders/order.model';
+import { OrderHistoryService } from '../orders/order-history.service';
 import { OrderService } from '../orders/order.service';
 
 @Component({
@@ -30,6 +31,7 @@ export class CheckoutComponent {
   private readonly enrichedCart = inject(EnrichedCartService);
   private readonly customerIdService = inject(CustomerIdService);
   private readonly orderService = inject(OrderService);
+  private readonly orderHistoryService = inject(OrderHistoryService);
   private readonly router = inject(Router);
 
   @ViewChild(PricingQuoteComponent) private pricingQuote?: PricingQuoteComponent;
@@ -72,8 +74,10 @@ export class CheckoutComponent {
 
     this.orderService.checkout(request).subscribe({
       next: result => {
-        // fromCheckout: true is the only signal orderConfirmationGuard accepts for
-        // Phase F4 — direct URL entry / refresh / bookmark is deliberately blocked.
+        // Recorded (Phase F5) before navigating, so orderConfirmationGuard's
+        // known-orders check already passes even without the fromCheckout state below
+        // — the state is still passed for the normal, expected navigation path.
+        this.orderHistoryService.addOrderId(result.orderId);
         this.router.navigate(['/orders', result.orderId], { state: { fromCheckout: true } });
       },
       error: (apiError: ApiError) => {

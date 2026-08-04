@@ -323,7 +323,18 @@ push-notification feature request).
 
 ## Phase F5 — Order History (scoped to what the backend actually supports)
 
-**Status: not started.**
+**Status: complete.** Built and verified live: `/orders` serves, and `GET
+/api/orders/{id}` for two real order ids from F4's own live checkout runs (one
+`COMPLETED`, one `CANCELLED`) still resolve correctly through the proxy — the exact
+call each row makes. This phase introduces no new backend surface at all (as
+designed), so there's nothing further to verify against a live service; the new
+client-side-only logic (localStorage read/write, the guard's extra branch, `@defer`'s
+viewport trigger) has no timing subtlety and is fully covered by deterministic unit
+tests — unlike F1/F3/F4, there's no "can't observe this in a browser" residual gap to
+flag here. See `ui-implementation-plan.md`'s Phase F5 section for the full note,
+including how the guard's new branch was confirmed to actually matter (temporarily
+short-circuited to `false`, watched the new test fail, restored it). The prompt below
+is kept as the historical record of what was asked for.
 
 ```
 Read ui-implementation-plan.md Phase F5 — ShopSphere's Angular frontend. Phases F0-F4

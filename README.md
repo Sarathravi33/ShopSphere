@@ -1048,8 +1048,8 @@ above.)
 ## 7. Frontend (`shopsphere-ui`)
 
 **Status: Phase F0 (Workspace, Shell & HTTP Foundation), Phase F1 (Catalog Browse &
-Search), Phase F2 (Cart), Phase F3 (Pricing Quote Preview), and Phase F4 (Checkout &
-Saga Status Tracking) complete**, per
+Search), Phase F2 (Cart), Phase F3 (Pricing Quote Preview), Phase F4 (Checkout & Saga
+Status Tracking), and Phase F5 (Order History) complete**, per
 [ui-implementation-plan.md](ui-implementation-plan.md), and verified live against the
 real running backend (steps below). Angular 19, standalone components throughout,
 Angular Material (azure-blue prebuilt theme), Signals-based state (see
@@ -1086,8 +1086,16 @@ see [docs/adr/0030](docs/adr/0030-saga-status-polling-ui.md)). **Two real correc
 found by testing against the live backend:** order-service's decline reason lives
 under the JSON key `"error"` (not `"message"`/`"reason"`), and `PricingRejectedException`
 (400) is exactly as business-decline-shaped as a 422 — both fixed in
-`core/http/api-error.ts`'s shared error taxonomy. Order history (a bare `/orders` list)
-still renders a placeholder — Phase F5 ([UI_prompts.md](UI_prompts.md)) replaces it.
+`core/http/api-error.ts`'s shared error taxonomy. `/orders` (`OrderHistoryComponent`)
+is a real screen now too: since order-service has no "list orders for a customer"
+endpoint, every successful checkout's id is remembered in a localStorage-backed
+`OrderHistoryService` (keyed by the pseudo-`customerId`) instead — the page states
+this scoping plainly as visible content, not just a code comment. Each row
+(`OrderHistoryRowComponent`) is individually `@defer (on viewport)`-ed, so a long
+history doesn't fire a burst of simultaneous `GET /api/orders/{id}` calls on load —
+only rows actually scrolled into view fetch. `orderConfirmationGuard` (F4) now also
+allows direct navigation to `/orders/:id` when the id is already in that known-orders
+list, not only right after a fresh checkout (Phase F5).
 
 **Run it:**
 ```
@@ -1110,8 +1118,10 @@ semantics, pricing-service's quote calculation (matching README's own documented
 example numbers exactly), and — the real centerpiece — all three checkout Saga
 outcomes: a happy-path order settling to `COMPLETED`, the `100000.00` sentinel
 producing a real `422` with the actual Saga failure reason, and a
-`SIMULATE-SHIPPING-FAILURE` customerId settling to `CANCELLED` with a refund. The
-proxy genuinely round-trips through the gateway's discovery-locator routing to live
+`SIMULATE-SHIPPING-FAILURE` customerId settling to `CANCELLED` with a refund; and
+(Phase F5) both of those same order ids still resolving correctly via
+`GET /api/orders/{id}` afterward — the exact call each `/orders` row makes. The proxy
+genuinely round-trips through the gateway's discovery-locator routing to live
 services, not a mock.
 
 **Unit tests:** `cd shopsphere-ui && npx ng test --watch=false --browsers=ChromeHeadless`
@@ -1137,4 +1147,9 @@ no matter how much additional virtual time elapses — verified to actually fail
 the exact expected message) when `takeWhile` was temporarily removed;
 `order-confirmation.guard.spec.ts` proves direct navigation without `fromCheckout`
 router state is blocked and redirected to `/cart`, while navigation carrying that
-state is allowed through.
+state — or an id already in the Phase F5 known-orders list — is allowed through (this
+third branch verified to genuinely matter by temporarily short-circuiting it to
+`false` and watching that specific test fail); `order-history.service.spec.ts`
+(Phase F5) proves the localStorage round-trip survives a simulated page reload (a
+fresh service instance reading the same persisted list) and that re-adding an id
+moves it to the front rather than duplicating it.

@@ -1,7 +1,6 @@
 import { Routes } from '@angular/router';
 
 import { HomeComponent } from './pages/home/home.component';
-import { PlaceholderComponent } from './pages/placeholder/placeholder.component';
 import { productResolver } from './catalog/product-detail.resolver';
 import { orderConfirmationGuard } from './orders/order-confirmation.guard';
 
@@ -34,8 +33,8 @@ export const routes: Routes = [
   },
   {
     path: 'orders',
-    component: PlaceholderComponent,
-    data: { title: 'Order History', phase: 'F5' },
+    loadComponent: () =>
+      import('./orders/order-history/order-history.component').then(m => m.OrderHistoryComponent),
   },
   { path: '**', redirectTo: '' },
 ];

@@ -1,0 +1,26 @@
+.order-history {
+  padding: 24px;
+  max-width: 640px;
+}
+
+.order-history__disclaimer {
+  font-size: 0.85rem;
+  color: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.04);
+  padding: 8px 12px;
+  border-radius: 4px;
+}
+
+.order-history__empty {
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.order-history__list {
+  border-top: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.order-history__skeleton {
+  padding: 12px;
+  color: rgba(0, 0, 0, 0.4);
+  border-bottom: 1px solid rgba(0, 0, 0, 0.12);
+}

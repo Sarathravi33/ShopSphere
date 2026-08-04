@@ -1,0 +1,16 @@
+@if (order(); as order) {
+  <a class="order-history-row" [routerLink]="['/orders', order.id]">
+    <span class="order-history-row__id">Order #{{ order.id }}</span>
+    <span class="order-history-row__date">{{ order.createdAt | date: 'medium' }}</span>
+    <span class="order-history-row__status" [class]="'order-history-row__status--' + order.status.toLowerCase()">
+      {{ order.status }}
+    </span>
+    <span class="order-history-row__total">{{ order.totalAmount | currency }}</span>
+  </a>
+} @else if (order() === null) {
+  <div class="order-history-row order-history-row--error">
+    Order #{{ orderId() }} — couldn't be loaded (it may no longer exist).
+  </div>
+} @else {
+  <div class="order-history-row order-history-row--loading">Loading order #{{ orderId() }}&hellip;</div>
+}

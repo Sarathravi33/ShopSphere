@@ -1,0 +1,49 @@
+.order-history-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.12);
+  text-decoration: none;
+  color: inherit;
+}
+
+.order-history-row__id {
+  font-weight: 500;
+  min-width: 100px;
+}
+
+.order-history-row__date {
+  flex: 1;
+  color: rgba(0, 0, 0, 0.6);
+  font-size: 0.85rem;
+}
+
+.order-history-row__status {
+  font-size: 0.8rem;
+  padding: 2px 8px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.08);
+}
+
+.order-history-row__status--completed {
+  background: #e6f4ea;
+  color: #2e7d32;
+}
+
+.order-history-row__status--cancelled {
+  background: #fce8e6;
+  color: #b3261e;
+}
+
+.order-history-row__total {
+  min-width: 80px;
+  text-align: right;
+  font-weight: 500;
+}
+
+.order-history-row--loading,
+.order-history-row--error {
+  padding: 12px;
+  color: rgba(0, 0, 0, 0.6);
+}
