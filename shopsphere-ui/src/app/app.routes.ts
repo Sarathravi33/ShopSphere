@@ -3,6 +3,7 @@ import { Routes } from '@angular/router';
 import { HomeComponent } from './pages/home/home.component';
 import { productResolver } from './catalog/product-detail.resolver';
 import { orderConfirmationGuard } from './orders/order-confirmation.guard';
+import { adminModeGuard } from './admin/admin-mode.guard';
 
 export const routes: Routes = [
   { path: '', component: HomeComponent },
@@ -35,6 +36,11 @@ export const routes: Routes = [
     path: 'orders',
     loadComponent: () =>
       import('./orders/order-history/order-history.component').then(m => m.OrderHistoryComponent),
+  },
+  {
+    path: 'admin',
+    canActivate: [adminModeGuard],
+    loadChildren: () => import('./admin/admin.routes').then(m => m.adminRoutes),
   },
   { path: '**', redirectTo: '' },
 ];

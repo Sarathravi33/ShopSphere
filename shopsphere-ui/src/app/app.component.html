@@ -1,5 +1,14 @@
 <mat-toolbar color="primary" class="app-toolbar">
   <span>ShopSphere</span>
+  <span class="app-toolbar__spacer"></span>
+  <mat-slide-toggle
+    class="app-toolbar__admin-toggle"
+    color="accent"
+    [checked]="adminModeService.enabled()"
+    (change)="adminModeService.set($event.checked)"
+  >
+    Admin mode
+  </mat-slide-toggle>
 </mat-toolbar>
 
 <mat-sidenav-container class="app-shell">
@@ -27,10 +36,12 @@
         <mat-icon matListItemIcon>receipt_long</mat-icon>
         <span matListItemTitle>Orders</span>
       </a>
-      <a mat-list-item disabled class="app-shell__nav-link--disabled" title="Wired in Phase F6">
-        <mat-icon matListItemIcon>admin_panel_settings</mat-icon>
-        <span matListItemTitle>Admin</span>
-      </a>
+      @if (adminModeService.enabled()) {
+        <a mat-list-item routerLink="/admin/inventory" routerLinkActive="app-shell__nav-link--active">
+          <mat-icon matListItemIcon>admin_panel_settings</mat-icon>
+          <span matListItemTitle>Admin</span>
+        </a>
+      }
     </mat-nav-list>
   </mat-sidenav>
 

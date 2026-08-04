@@ -1,0 +1,54 @@
+.admin-inventory {
+  padding: 24px;
+  max-width: 640px;
+}
+
+.admin-inventory__disclaimer {
+  font-size: 0.85rem;
+  color: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.04);
+  padding: 8px 12px;
+  border-radius: 4px;
+}
+
+.admin-inventory__section {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.admin-inventory__form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-inventory__not-found {
+  color: #b3261e;
+}
+
+.admin-inventory__current h2 {
+  margin-bottom: 4px;
+}
+
+.admin-inventory__quantity {
+  font-weight: 500;
+  margin-bottom: 12px;
+}
+
+.admin-inventory__contention {
+  background: #fff4e5;
+  border: 1px solid #f0b429;
+  border-radius: 4px;
+  padding: 8px 12px;
+  margin: 12px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-inventory__spinner {
+  margin-top: 16px;
+}

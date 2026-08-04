@@ -1,0 +1,75 @@
+<div class="admin-inventory">
+  <h1>Admin — Inventory</h1>
+  <p class="admin-inventory__disclaimer">
+    This area is gated by the "Admin mode" toggle in the toolbar for navigation
+    convenience only — this backend has no authentication anywhere, so this is not a
+    real access boundary.
+  </p>
+
+  <section class="admin-inventory__section">
+    <h2>Look up a SKU</h2>
+    <form [formGroup]="searchForm" class="admin-inventory__form" (ngSubmit)="search()">
+      <mat-form-field appearance="outline">
+        <mat-label>SKU</mat-label>
+        <input matInput formControlName="sku" />
+      </mat-form-field>
+      <button mat-raised-button color="primary" type="submit" [disabled]="busy() || searchForm.invalid">
+        Look up
+      </button>
+    </form>
+    @if (notFoundSku(); as sku) {
+      <p class="admin-inventory__not-found">No stock count found for "{{ sku }}".</p>
+    }
+  </section>
+
+  <section class="admin-inventory__section">
+    <h2>Register a new SKU</h2>
+    <form [formGroup]="createForm" class="admin-inventory__form" (ngSubmit)="create()">
+      <mat-form-field appearance="outline">
+        <mat-label>SKU</mat-label>
+        <input matInput formControlName="sku" />
+      </mat-form-field>
+      <mat-form-field appearance="outline">
+        <mat-label>Initial quantity</mat-label>
+        <input matInput type="number" min="0" formControlName="initialQuantity" />
+      </mat-form-field>
+      <button mat-raised-button color="primary" type="submit" [disabled]="busy() || createForm.invalid">
+        Create
+      </button>
+    </form>
+  </section>
+
+  @if (currentItem(); as item) {
+    <section class="admin-inventory__section admin-inventory__current">
+      <h2>{{ item.sku }}</h2>
+      <p class="admin-inventory__quantity">Available: {{ item.availableQuantity }}</p>
+
+      <form [formGroup]="decrementForm" class="admin-inventory__form" (ngSubmit)="decrement()">
+        <mat-form-field appearance="outline">
+          <mat-label>Decrement by</mat-label>
+          <input matInput type="number" min="1" formControlName="quantity" />
+        </mat-form-field>
+        <button mat-stroked-button type="submit" [disabled]="busy() || decrementForm.invalid">Decrement</button>
+      </form>
+
+      @if (contentionMessage(); as message) {
+        <div class="admin-inventory__contention">
+          <p>{{ message }}</p>
+          <button mat-stroked-button color="accent" [disabled]="busy()" (click)="retryDecrement()">Retry</button>
+        </div>
+      }
+
+      <form [formGroup]="releaseForm" class="admin-inventory__form" (ngSubmit)="release()">
+        <mat-form-field appearance="outline">
+          <mat-label>Release back</mat-label>
+          <input matInput type="number" min="1" formControlName="quantity" />
+        </mat-form-field>
+        <button mat-stroked-button type="submit" [disabled]="busy() || releaseForm.invalid">Release</button>
+      </form>
+    </section>
+  }
+
+  @if (busy()) {
+    <mat-spinner diameter="24" class="admin-inventory__spinner" />
+  }
+</div>

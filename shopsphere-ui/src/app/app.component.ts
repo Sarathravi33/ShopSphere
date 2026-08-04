@@ -5,7 +5,9 @@ import { MatSidenavModule } from '@angular/material/sidenav';
 import { MatListModule } from '@angular/material/list';
 import { MatIconModule } from '@angular/material/icon';
 import { MatBadgeModule } from '@angular/material/badge';
+import { MatSlideToggleModule } from '@angular/material/slide-toggle';
 
+import { AdminModeService } from './admin/admin-mode.service';
 import { CartService } from './cart/cart.service';
 import { CustomerIdService } from './core/services/customer-id.service';
 
@@ -20,6 +22,7 @@ import { CustomerIdService } from './core/services/customer-id.service';
     MatListModule,
     MatIconModule,
     MatBadgeModule,
+    MatSlideToggleModule,
   ],
   templateUrl: './app.component.html',
   styleUrl: './app.component.scss',
@@ -33,6 +36,9 @@ export class AppComponent {
   // Injected eagerly too, so the toolbar's cart badge reflects the real server-side
   // cart from the moment the app loads, not only after the user visits /cart.
   protected readonly cartService = inject(CartService);
+
+  // NOT a security control — see AdminModeService/adminModeGuard's own comments.
+  protected readonly adminModeService = inject(AdminModeService);
 
   title = 'shopsphere-ui';
 }

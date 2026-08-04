@@ -1049,9 +1049,10 @@ above.)
 
 **Status: Phase F0 (Workspace, Shell & HTTP Foundation), Phase F1 (Catalog Browse &
 Search), Phase F2 (Cart), Phase F3 (Pricing Quote Preview), Phase F4 (Checkout & Saga
-Status Tracking), and Phase F5 (Order History) complete**, per
-[ui-implementation-plan.md](ui-implementation-plan.md), and verified live against the
-real running backend (steps below). Angular 19, standalone components throughout,
+Status Tracking), Phase F5 (Order History), and Phase F6 (Admin: Inventory
+Management) complete**, per [ui-implementation-plan.md](ui-implementation-plan.md),
+and verified live against the real running backend (steps below). Angular 19,
+standalone components throughout,
 Angular Material (azure-blue prebuilt theme), Signals-based state (see
 [docs/adr/0028](docs/adr/0028-frontend-state-management.md) for why, over NgRx). The
 app shell (toolbar + side nav: Catalog/Cart/Orders/Admin), a shared HTTP interceptor
@@ -1095,7 +1096,15 @@ this scoping plainly as visible content, not just a code comment. Each row
 history doesn't fire a burst of simultaneous `GET /api/orders/{id}` calls on load —
 only rows actually scrolled into view fetch. `orderConfirmationGuard` (F4) now also
 allows direct navigation to `/orders/:id` when the id is already in that known-orders
-list, not only right after a fresh checkout (Phase F5).
+list, not only right after a fresh checkout (Phase F5). `/admin/inventory`
+(`AdminInventoryComponent`) is real now too — search/create/decrement/release against
+inventory-service, gated behind a toolbar "Admin mode" toggle
+(`AdminModeService`/`adminModeGuard`) that is explicitly **not** security (this
+backend has no authentication anywhere — see
+[docs/adr/0031](docs/adr/0031-admin-area-route-gating.md)). Decrement's `429`
+(`SkuAdmissionGate` admission-gate rejection) gets its own inline "high contention,
+try again" message with a retry button, distinct from the generic infrastructure
+toast (Phase F6).
 
 **Run it:**
 ```
@@ -1120,9 +1129,15 @@ outcomes: a happy-path order settling to `COMPLETED`, the `100000.00` sentinel
 producing a real `422` with the actual Saga failure reason, and a
 `SIMULATE-SHIPPING-FAILURE` customerId settling to `CANCELLED` with a refund; and
 (Phase F5) both of those same order ids still resolving correctly via
-`GET /api/orders/{id}` afterward — the exact call each `/orders` row makes. The proxy
-genuinely round-trips through the gateway's discovery-locator routing to live
-services, not a mock.
+`GET /api/orders/{id}` afterward — the exact call each `/orders` row makes; and
+(Phase F6) inventory-service's create/look-up/decrement/release/404 all confirmed
+against real HTTP responses. **One honest limitation:** a real `429` from
+`SkuAdmissionGate` could not be reliably reproduced via shell-spawned `curl`
+concurrency in this environment (each `curl` call is a fresh OS process, staggering
+actual arrival at the server) — the mechanism itself is already proven real at the
+backend level, and the frontend's specific handling of it is instead proven
+deterministically by a unit test (below). The proxy genuinely round-trips through the
+gateway's discovery-locator routing to live services, not a mock.
 
 **Unit tests:** `cd shopsphere-ui && npx ng test --watch=false --browsers=ChromeHeadless`
 (needs a local Chrome install — Karma's default launcher needs a real browser binary).
@@ -1152,4 +1167,9 @@ third branch verified to genuinely matter by temporarily short-circuiting it to
 `false` and watching that specific test fail); `order-history.service.spec.ts`
 (Phase F5) proves the localStorage round-trip survives a simulated page reload (a
 fresh service instance reading the same persisted list) and that re-adding an id
-moves it to the front rather than duplicating it.
+moves it to the front rather than duplicating it. `admin-mode.guard.spec.ts` (Phase
+F6) proves the admin-area guard's block/allow branches; `admin-inventory.component.spec.ts`
+proves the 429-on-decrement case sets a specific, retry-able message that a different
+failure (e.g. insufficient stock, 409) does not — confirmed to genuinely depend on the
+exact status-code check by temporarily pointing it at an unreachable value and
+watching the test fail before restoring it.

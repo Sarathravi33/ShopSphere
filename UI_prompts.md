@@ -371,7 +371,20 @@ scoping decision; don't duplicate it into a new ADR file.
 
 ## Phase F6 — Admin: Inventory Management
 
-**Status: not started.**
+**Status: complete.** Built and verified live against real inventory-service through
+the dev-server proxy: create, look-up, decrement, release, and the 404 case all
+confirmed against real HTTP responses. One honest limitation, not papered over: the
+429 admission-gate rejection couldn't be reliably reproduced live via shell-spawned
+`curl` (up to 100 concurrent invocations all resolved within the gate's 200ms window —
+each `curl` call is a fresh OS process, which naturally staggers actual arrival at the
+server, unlike the backend's own dedicated concurrency tests using real threads). The
+mechanism itself is already proven real at the backend level
+(`InventoryControllerConcurrencyTest`/`docs/adr/0010`); the frontend's specific
+handling of a 429 is instead proven deterministically by
+`admin-inventory.component.spec.ts`, confirmed to genuinely depend on the status-code
+check by temporarily breaking it and watching the test fail before restoring it. See
+`ui-implementation-plan.md`'s Phase F6 section for the full note. The prompt below is
+kept as the historical record of what was asked for.
 
 ```
 Read ui-implementation-plan.md Phase F6 — ShopSphere's Angular frontend. Phases F0-F5

@@ -411,22 +411,50 @@ short-circuiting the check to `false` and watching that specific test fail befor
 restoring it.
 
 ### Phase F6 — Admin: Inventory Management
+**Status: complete.** Built and verified live against real inventory-service through
+the dev-server proxy — create, look-up, decrement, release, and the 404 case all
+confirmed against real HTTP responses (a fresh SKU created with 100 initial units,
+decremented to 97, released back to 100). **One honest limitation:** the 429
+admission-gate rejection itself (`SkuAdmissionGate`, backend `docs/adr/0010`) could
+not be reliably reproduced live via shell-spawned `curl` processes in this
+environment — up to 100 concurrent `curl` invocations against one SKU all resolved
+within the gate's 200ms window and returned `200`/`409`, never `429`. Each `curl` call
+is a fresh OS process with its own startup overhead, which naturally staggers actual
+arrival at the server — unlike the backend's own dedicated concurrency tests (real
+Java threads, no such staggering), which already proved the 429 path is real (see
+`InventoryControllerConcurrencyTest`/`docs/adr/0010` on the backend). Rather than
+force an unreliable reproduction, the frontend's specific handling of a 429 is instead
+proven deterministically by `admin-inventory.component.spec.ts` (mocking the exact
+429 response `SkuAdmissionGate` produces), with the same rigor as every other
+timing-sensitive claim in this plan: confirmed to actually depend on the status-code
+check by temporarily changing it to an unreachable value and watching the test fail
+before restoring it.
 **Concepts:** A lazy-loaded feature area behind a client-side-only route guard,
 reactive forms for create/decrement/release, explicit UX handling of a domain-specific
 `429` (not a generic retry-blindly pattern).
 **Concrete work:**
-- `/admin` lazy-loaded (`loadChildren`) behind a trivial `CanActivateFn` reading an
-  "admin mode" toggle in a signal-backed `AdminModeService` (persisted in
-  `sessionStorage`) — again, explicitly **not** security, just a way to keep
-  operational screens out of the default nav. Stated plainly in
-  `docs/adr/0031-admin-area-route-gating.md`.
-- `/admin/inventory`: search by SKU, create item, decrement, release — decrement's
-  `429` (from `SkuAdmissionGate`, README §3) is caught and rendered as "high contention
-  on this SKU right now, try again" with a manual retry button, not folded into the
-  generic error toast, since it's an expected, documented, non-error outcome
-  (`docs/adr/0010-sku-admission-gate.md`) rather than a failure.
+- `/admin` lazy-loaded (`loadChildren`) behind a trivial `CanActivateFn`
+  (`adminModeGuard`) reading an "admin mode" toggle in a signal-backed
+  `AdminModeService` (persisted in `sessionStorage`, flipped by a `mat-slide-toggle`
+  in the toolbar) — again, explicitly **not** security, just a way to keep
+  operational screens out of the default nav. The sidenav's "Admin" link itself only
+  renders once the toggle is on, rather than sitting there disabled — clicking through
+  when it's off would otherwise just bounce back to `/`, which is confusing UX for no
+  benefit. Stated plainly in `docs/adr/0031-admin-area-route-gating.md`.
+- `/admin/inventory` (`AdminInventoryComponent`): search by SKU, create item,
+  decrement, release — decrement's `429` is caught and rendered as "high contention on
+  this SKU right now — try again" with a manual retry button (`retryDecrement()`,
+  re-issuing the identical call), not folded into the generic
+  infrastructure-category toast, since it's an expected, documented, non-error outcome
+  (`docs/adr/0010-sku-admission-gate.md`) rather than a failure. The check is on the
+  exact status code (`apiError.status === 429`), not the broader `infrastructure`
+  category, so a genuine `502`/`503` outage on the same endpoint doesn't get
+  mislabeled as "high contention."
 **Senior assessment:** would a user (or reviewer) reading the 429 case in the UI
-understand it's a deliberate load-shedding signal, not a bug?
+understand it's a deliberate load-shedding signal, not a bug? Yes — the inline message
+names the mechanism (`SkuAdmissionGate`) and states plainly that it's expected under
+load, distinct in both wording and visual treatment (a warning-colored inline panel
+with its own retry button) from the generic error snackbar.
 
 ### Phase F7 — Admin: Bulk Import & Batch Operations
 **Concepts:** Real file upload via `FormData` + `HttpClient`'s event stream

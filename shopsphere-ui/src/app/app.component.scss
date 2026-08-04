@@ -9,6 +9,14 @@
   z-index: 2;
 }
 
+.app-toolbar__spacer {
+  flex: 1 1 auto;
+}
+
+.app-toolbar__admin-toggle {
+  font-size: 0.85rem;
+}
+
 .app-shell {
   height: calc(100vh - 64px);
 }
@@ -19,11 +27,6 @@
 
 .app-shell__nav-link--active {
   background: rgba(0, 0, 0, 0.06);
-}
-
-.app-shell__nav-link--disabled {
-  opacity: 0.5;
-  pointer-events: none;
 }
 
 .app-shell__content {
