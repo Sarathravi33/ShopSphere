@@ -14,5 +14,10 @@ export const adminRoutes: Routes = [
     path: 'batch',
     loadComponent: () => import('./batch/admin-batch.component').then(m => m.AdminBatchComponent),
   },
+  {
+    path: 'notifications',
+    loadComponent: () =>
+      import('./notifications/admin-notifications.component').then(m => m.AdminNotificationsComponent),
+  },
   { path: '', redirectTo: 'inventory', pathMatch: 'full' },
 ];

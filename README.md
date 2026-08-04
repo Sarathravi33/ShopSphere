@@ -1050,9 +1050,10 @@ above.)
 **Status: Phase F0 (Workspace, Shell & HTTP Foundation), Phase F1 (Catalog Browse &
 Search), Phase F2 (Cart), Phase F3 (Pricing Quote Preview), Phase F4 (Checkout & Saga
 Status Tracking), Phase F5 (Order History), Phase F6 (Admin: Inventory Management),
-and Phase F7 (Admin: Bulk Import & Batch Operations) complete**, per
-[ui-implementation-plan.md](ui-implementation-plan.md), and verified live against the
-real running backend (steps below). Angular 19, standalone components throughout,
+Phase F7 (Admin: Bulk Import & Batch Operations), and Phase F8 (Notifications
+Observability) complete**, per [ui-implementation-plan.md](ui-implementation-plan.md),
+and verified live against the real running backend (steps below). Angular 19,
+standalone components throughout,
 Angular Material (azure-blue prebuilt theme), Signals-based state (see
 [docs/adr/0028](docs/adr/0028-frontend-state-management.md) for why, over NgRx). The
 app shell (toolbar + side nav: Catalog/Cart/Orders/Admin), a shared HTTP interceptor
@@ -1116,7 +1117,16 @@ now categorized `business` (not `unknown`) in the shared error taxonomy — it's
 uniformly across this backend for "already exists"/"conflict, expected" outcomes
 (catalog/inventory's create endpoints, inventory's insufficient-stock case, and now
 batch's `JobInstanceAlreadyCompleteException`), never a genuine infrastructure
-failure.
+failure. `/admin/notifications` (`AdminNotificationsComponent`) is real now too: a
+read-only feed polling `GET /api/notifications/recent` every 3s, plus a "Trigger
+marketing blast" form (`POST /api/notifications/marketing-blast`) showing real
+measured elapsed times for both executors. Deliberately **no** "send order
+confirmation" control exists here — that path is only ever triggered by
+order-service's Kafka event, by design (backend
+`docs/adr/0023-choreography-for-notification-service.md`); this screen only ever
+*observes* choreography, proven live by placing a real checkout and watching its
+confirmation notification appear in the feed without this screen having called
+anything to cause it (Phase F8).
 
 **Run it:**
 ```
@@ -1147,14 +1157,20 @@ against real HTTP responses; and (Phase F7) a real 2-row CSV uploaded and import
 into bulk-import-service, all four batch-service endpoints exercised for real
 (`run`/`run-partitioned`/`price-update/run` each returning a real `COMPLETED`
 `JobRunSummary`), and — deliberately re-running settlement for the same date — a
-genuine `409` confirming the exact status code the UI's conflict handling checks for.
-**One honest limitation:** a real `429` from `SkuAdmissionGate` could not be reliably
-reproduced via shell-spawned `curl` concurrency in this environment (each `curl` call
-is a fresh OS process, staggering actual arrival at the server) — the mechanism
-itself is already proven real at the backend level, and the frontend's specific
-handling of it is instead proven deterministically by a unit test (below). The proxy
-genuinely round-trips through the gateway's discovery-locator routing to live
-services, not a mock.
+genuine `409` confirming the exact status code the UI's conflict handling checks for;
+and (Phase F8) the choreography proof itself — a fresh checkout (order 1382) placed
+with notification-service never told about it directly, its confirmation
+notification appearing in `GET /api/notifications/recent` a few seconds later purely
+because order-service published to Kafka, plus both marketing-blast executors
+triggered for real with genuinely different measured elapsed times (110ms virtual vs
+464ms platform for 1000 subscribers, consistent with the documented speedup
+direction). **One honest limitation:** a real `429` from `SkuAdmissionGate` could not
+be reliably reproduced via shell-spawned `curl` concurrency in this environment (each
+`curl` call is a fresh OS process, staggering actual arrival at the server) — the
+mechanism itself is already proven real at the backend level, and the frontend's
+specific handling of it is instead proven deterministically by a unit test (below).
+The proxy genuinely round-trips through the gateway's discovery-locator routing to
+live services, not a mock.
 
 **Unit tests:** `cd shopsphere-ui && npx ng test --watch=false --browsers=ChromeHeadless`
 (needs a local Chrome install — Karma's default launcher needs a real browser binary).
@@ -1198,4 +1214,10 @@ different date" message, and `fresh-settlement-date.spec.ts` proves the date-uni
 helper produces a valid past date that's genuinely randomized across calls — all three
 confirmed to actually depend on the behavior under test by temporarily breaking it and
 watching the corresponding test fail before restoring it, the same rigor applied
-throughout this plan.
+throughout this plan. `admin-notifications.component.spec.ts` (Phase F8) proves the
+recent-notifications poll genuinely stops once the component is destroyed (this feed
+has no terminal state, unlike F4's — `toSignal`'s automatic `DestroyRef` cleanup is
+what stops it), confirmed by temporarily passing `manualCleanup: true` and watching
+it fail before restoring it; every test's `httpMock.verify()` also stands as the
+"never calls anything Kafka-should-trigger" proof this phase's senior-assessment bar
+asks for — any unexpected request would fail it.

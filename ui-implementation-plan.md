@@ -514,19 +514,46 @@ triggered for real against the live backend by deliberately re-running the same 
 twice.
 
 ### Phase F8 — Notifications Observability
+**Status: complete.** Built and verified live — the real choreography proof this
+phase exists for: a fresh checkout was placed (order 1382) with notification-service
+never told about it directly, and its confirmation notification appeared in
+`GET /api/notifications/recent`'s response a few seconds later purely because
+order-service published to Kafka and notification-service's own consumer reacted —
+the only call this verification ever made against notification-service itself was
+the same read-only `GET` the UI already polls with. The marketing blast was also
+triggered for real with both executors, producing genuinely different measured
+elapsed times (`110ms` virtual vs `464ms` platform for 1000 subscribers this run),
+consistent with `docs/adr/0022`'s documented speedup — the exact numbers vary run to
+run (they're real timings, not fixtures), but the direction is always the same.
 **Concepts:** A read-only polling feed that reinforces — rather than breaks — the
 backend's choreography design.
 **Concrete work:**
-- `/admin/notifications`: `GET /api/notifications/recent` on an interval, plus a
-  "trigger marketing blast" button (`POST /api/notifications/marketing-blast`)
-  demonstrating the virtual-threads-vs-platform-pool path
-  (`docs/adr/0022`) with real elapsed-time shown from the response.
+- `/admin/notifications` (`AdminNotificationsComponent`): `GET /api/notifications/recent`
+  polled every 3s via `interval` + `startWith(0)` + `switchMap` (no `takeWhile` here,
+  unlike F4's polling — this feed has no terminal state, it polls for as long as the
+  page is open, and `toSignal`'s automatic `DestroyRef`-based unsubscribe is what
+  stops it, not a stream-level condition), plus a "Trigger marketing blast" form
+  (`POST /api/notifications/marketing-blast`) showing the real `elapsedMillis` from
+  the response.
 - Deliberately **no** "send order confirmation" button here — that path is only ever
   triggered by order-service's Kafka event, by design
   (`docs/adr/0023-choreography-for-notification-service.md`). This screen exists to
-  *observe* choreography happening, not to let the UI pretend it's the one driving it.
+  *observe* choreography happening, not to let the UI pretend it's the one driving it;
+  the component's own class-level doc comment states this explicitly as a constraint
+  on any future change to the file, not just a note about the current one.
 **Senior assessment:** does this screen ever call anything that should only ever be
-Kafka-triggered? (It shouldn't — that's the point.)
+Kafka-triggered? (It shouldn't — that's the point.) Verified two ways: by inspection
+(the component has exactly two HTTP call sites, matching the two endpoints above, no
+more), and by test — `admin-notifications.component.spec.ts`'s `httpMock.verify()` in
+every test's `afterEach` would fail on any unexpected request, which is exactly what
+would happen if a future edit added a call to something Kafka-should-trigger. Does
+the polling loop actually stop once the component is destroyed (no runaway interval,
+mirroring F4's same concern for a never-terminating feed rather than a
+terminal-state one)? Proven deterministically, confirmed to genuinely depend on
+`toSignal`'s automatic cleanup by temporarily passing `manualCleanup: true` and
+watching the destroy-stops-polling test fail (along with, revealingly, the other two
+tests — a reminder that this component's tests share one real HTTP-backed polling
+subscription per instance, not an isolated mock) before restoring it.
 
 ### Phase F9 — Cross-cutting hardening
 Mirrors the backend's Phase 11 — artifacts about the frontend, not a new screen.

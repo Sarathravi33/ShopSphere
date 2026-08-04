@@ -1,0 +1,44 @@
+.admin-notifications {
+  padding: 24px;
+  max-width: 760px;
+}
+
+.admin-notifications__disclaimer {
+  font-size: 0.85rem;
+  color: rgba(0, 0, 0, 0.6);
+  background: rgba(0, 0, 0, 0.04);
+  padding: 8px 12px;
+  border-radius: 4px;
+}
+
+.admin-notifications__section {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(0, 0, 0, 0.12);
+}
+
+.admin-notifications__table {
+  width: 100%;
+  margin-top: 12px;
+}
+
+.admin-notifications__empty {
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.admin-notifications__hint {
+  font-size: 0.85rem;
+  color: rgba(0, 0, 0, 0.6);
+}
+
+.admin-notifications__form {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.admin-notifications__result {
+  margin-top: 12px;
+  font-size: 0.95rem;
+}

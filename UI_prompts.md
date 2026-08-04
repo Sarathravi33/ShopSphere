@@ -495,7 +495,24 @@ error taxonomy, standard HttpClient upload-progress events).
 
 ## Phase F8 — Notifications Observability
 
-**Status: not started.**
+**Status: complete.** Built and verified live — the real proof this phase exists
+for: a fresh checkout was placed with notification-service never told about it
+directly, and its confirmation notification appeared in
+`GET /api/notifications/recent` a few seconds later purely because order-service
+published to Kafka and notification-service's own consumer reacted — no call was
+ever made against notification-service beyond the same read-only `GET` the UI
+polls with. Both marketing-blast executors were also triggered for real, producing
+genuinely different measured elapsed times (110ms virtual vs 464ms platform for
+1000 subscribers this run), consistent with the backend's documented speedup
+direction. Confirmed to have exactly two HTTP call sites (matching the two
+legitimate endpoints, nothing more) both by inspection and by test —
+`admin-notifications.component.spec.ts`'s `httpMock.verify()` would fail on any
+unexpected request. The polling-stops-on-destroy claim (this feed has no terminal
+state, unlike F4's — it polls for as long as the page is open) was confirmed to
+genuinely depend on `toSignal`'s automatic cleanup by temporarily disabling it and
+watching the test fail before restoring it. See `ui-implementation-plan.md`'s Phase
+F8 section for the full note. The prompt below is kept as the historical record of
+what was asked for.
 
 ```
 Read ui-implementation-plan.md Phase F8 — ShopSphere's Angular frontend. Phases F0-F7
