@@ -87,8 +87,9 @@ describe('PricingQuoteComponent', () => {
       total: 20,
     });
 
+    // A plain FormControl change flows through formValue$ (ordinary RxJS valueChanges),
+    // not a signal/effect — no flushEffects() needed here, only time for the debounce.
     fixture.componentInstance.form.controls.discountType.setValue('PERCENTAGE');
-    TestBed.flushEffects();
     tick(300);
     drainProductServiceDefaultSearch();
 
@@ -101,7 +102,6 @@ describe('PricingQuoteComponent', () => {
 
     const fixture = TestBed.createComponent(PricingQuoteComponent);
     fixture.detectChanges();
-    TestBed.flushEffects();
     tick(300);
     drainProductServiceDefaultSearch();
 
@@ -122,7 +122,6 @@ describe('PricingQuoteComponent', () => {
 
     const fixture = TestBed.createComponent(PricingQuoteComponent);
     fixture.detectChanges();
-    TestBed.flushEffects();
     tick(300);
     drainProductServiceDefaultSearch();
 
@@ -130,7 +129,6 @@ describe('PricingQuoteComponent', () => {
     const firstReq = httpMock.expectOne(r => r.method === 'POST' && r.url === '/pricing-service/api/pricing/quote');
 
     fixture.componentInstance.form.controls.giftWrap.setValue(true);
-    TestBed.flushEffects();
     tick(300);
     drainProductServiceDefaultSearch();
 
